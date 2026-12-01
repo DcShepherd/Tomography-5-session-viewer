@@ -34,7 +34,6 @@ class Swatch(QAbstractButton):
         self.setFixedSize(26, 26)
         self.setAccessibleName(name)
         self.setToolTip(name)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         palette = current_palette()

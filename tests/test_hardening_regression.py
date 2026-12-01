@@ -264,9 +264,9 @@ def test_the_dashboard_and_the_report_count_the_same_things() -> None:
 
     # Three messages, two distinct affected objects.
     warnings = [
-        "violet_1: NaN values found in frame-dose metadata.",
-        "violet_1: NaN values found in frame-dose metadata.",
-        "violet_2: NaN values found in frame-dose metadata.",
+        "violet_1: NaN value omitted from numeric summaries.",
+        "violet_1: NaN value omitted from numeric summaries.",
+        "violet_2: NaN value omitted from numeric summaries.",
     ]
 
     rows = _dashboard_warning_groups([AttributedWarning(warning) for warning in warnings])
@@ -284,8 +284,8 @@ def test_warning_summary_counts_long_scoped_names_as_one_affected_object() -> No
     prefix = "Sample / " + "LongAcquisitionName" * 8
     rows = summarise_warnings(
         [
-            f"{prefix}: NaN dose field A",
-            f"{prefix}: NaN dose field B",
+            f"{prefix}: violet.mdoc:12 Defocus: NaN value omitted from numeric summaries.",
+            f"{prefix}: violet.mdoc:13 ExposureDose: NaN value omitted from numeric summaries.",
         ]
     )
 
@@ -318,12 +318,15 @@ _CLASSIFIED_TEMPLATES = [
     ("S / Search 3: No matching search-map tile could be resolved for this exposure area.", "Search-tile link unresolved", "warning"),
     ("S / Search 3: Matched search-map tile has no displayable MRC or JPG image.", "Missing image files", "warning"),
     ("S / Search 3: Search-map tile association used fallback matching: nearest tile.", "Search-tile link used a fallback", "info"),
-    ("Failed batch violet_9 could not be associated with a search map from explicit links or image-stage metadata (violet_9_2).", "Failed tilt series collection", "error"),
+    ("Failed batch violet_9 could not be associated with a search map from explicit links or image-stage metadata (violet_9_2).", "Failed batch without a search map", "error"),
     ("S / TS_01: No matching MDOC file found.", "Missing MDOC file", "warning"),
     # "failed" in an object's name must not make it a failed tilt series.
     ("Sample / failed_control_1: Could not read MDOC file: permission denied", "Missing MDOC file", "warning"),
     ("S / stack: orphan.mdoc has no matching MRC stack and was skipped.", "Missing MRC file", "error"),
     ("S / Session: Folder did not match a known Tomography 5 layout.", "Unrecognised folder layout", "warning"),
+    # A file name must not decide the category.
+    ("S / Grid1: run-nan.mdoc has no matching MRC stack and was skipped.", "Missing MRC file", "error"),
+    ("S / Grid1: missing_images.mrc: the header records a volume, not a tilt stack. It was not loaded as a tilt series.", "Other", "info"),
 ]
 
 

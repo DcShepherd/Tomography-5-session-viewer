@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from enum import StrEnum
+from typing import Any, Literal
 
 from tomography_session_browser.domain.models import (
     BatchPosition,
@@ -16,6 +17,32 @@ from tomography_session_browser.domain.models import (
 STATE_NAVIGABLE = "navigable"
 STATE_AMBIGUOUS = "ambiguous"
 STATE_UNRESOLVED = "unresolved"
+
+#: Why an arrival selects no marker: several exposures match, none does, or
+#: the destination draws no marker to select.
+NoArrivalReason = Literal["tied", "unmatched", "none_drawn"]
+
+
+@dataclass(frozen=True, slots=True)
+class Arrival:
+    """The marker a jump lands on. ``exact`` when it is the exposure the source
+    names; a stand-in (the first exposure area) is not, and opens at fit."""
+
+    marker_id: str
+    exact: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class NoArrival:
+    """A jump that lands on no marker, and why."""
+
+    reason: NoArrivalReason
+
+
+class SelectionNeed(StrEnum):
+    """What the user must select before a jump can resolve. A navigation fact, not wording."""
+
+    EXPOSURE_AREA = "exposure_area"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,8 +62,12 @@ class NavigationResolution:
     state: str = STATE_UNRESOLVED
     explanation: str = ""
     provenance: str = ""
-    #: The action needs a selection first, rather than a missing relationship.
-    selection_required: bool = False
+    #: What the action needs selected first, rather than a missing relationship.
+    selection_needed: SelectionNeed | None = None
+
+    @property
+    def selection_required(self) -> bool:
+        return self.selection_needed is not None
 
     @property
     def navigable(self) -> bool:

@@ -5,7 +5,8 @@ from PySide6.QtWidgets import QFrame, QPushButton, QSplitter, QVBoxLayout, QWidg
 
 class TagsColumn(QSplitter):
     def __init__(self, owner):
-        super().__init__(Qt.Orientation.Vertical, owner.tab)
+        # In the tab's slot of the work area's list column (D1).
+        super().__init__(Qt.Orientation.Vertical, owner.tab.list_slot)
         self.owner, self.tab, self.panel = owner, owner.tab, owner.panel
         self.setObjectName("tomogramListColumn")
         self.setChildrenCollapsible(False)
@@ -29,9 +30,22 @@ class TagsColumn(QSplitter):
         self.button.setAccessibleName("Open tomogram tags")
         self.button.clicked.connect(self.open_popup)
         self.compact = False
+        #: The tab wants the list column: rows, and a work area wide enough (D1).
+        self.wanted = False
+        #: No rows: the tab has nothing to list (the tabs run to the page edge).
+        self.empty = True
         self.destination = None
         for pane in self.tab.stage.panes.values():
             pane.installEventFilter(self)
+
+    def sync_wanted(self) -> None:
+        """The work area shows this column while the tab has rows and is not compact (list column D1)."""
+
+        empty = not self.tab.payload.rows
+        wanted = not empty and not self.compact
+        if (wanted, empty) != (self.wanted, self.empty):
+            self.wanted, self.empty = wanted, empty
+            self.tab.list_wanted_changed.emit()
 
     def remember_sizes(self) -> None:
         self.tab.settings.tomogram_tags_splitter = self.sizes()
@@ -40,13 +54,13 @@ class TagsColumn(QSplitter):
     def sync(self, compact: bool, destination) -> None:
         focus = self.panel.focusWidget()
         self.compact = compact
-        self.setVisible(not compact)
         if self.destination is not destination:
             if self.destination is not None:
                 self.destination.removeWidget(self.button)
             destination.insertWidget(1, self.button)
             self.destination = destination
         self.button.setVisible(compact)
+        self.sync_wanted()
         if not compact and self.panel.parentWidget() is not self.slot:
             self.popup.hide()
             self.slot.layout().addWidget(self.panel)

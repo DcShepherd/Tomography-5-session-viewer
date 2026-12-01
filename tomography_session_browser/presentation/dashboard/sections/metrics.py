@@ -16,7 +16,7 @@ from tomography_session_browser.presentation.dashboard.models import (
     ExposureThumbnailModel,
 )
 from tomography_session_browser.presentation.dashboard.scopes import sample_group_key, sample_row_labels
-from tomography_session_browser.presentation.formatting import format_tilt_angle, format_timestamp
+from tomography_session_browser.presentation.formatting import NOT_RECORDED, format_tilt_angle, format_timestamp
 from tomography_session_browser.services.tilt_angle_service import stack_order_mdoc_section_indices
 from tomography_session_browser.services.tilt_series_validation import actual_tilt_count
 from tomography_session_browser.services.tilt_thumbnails import exposure_frame, starting_tilt_angle
@@ -357,7 +357,7 @@ def _per_frame_metric_tooltip_lines(
     counter notation changes.
     """
 
-    angle_text = format_tilt_angle(tilt_angle) if tilt_angle is not None else "n/a"
+    angle_text = format_tilt_angle(tilt_angle) if tilt_angle is not None else NOT_RECORDED
     if acquisition_time is not None:
         time_text = acquisition_time.isoformat(sep=" ", timespec="seconds")
     else:

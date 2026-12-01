@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Sequence
 from reportlab.lib.utils import ImageReader
 from reportlab.platypus import Paragraph, Spacer
-from tomography_session_browser.domain.display_names import count_phrase
+from tomography_session_browser.domain.display_names import NOT_RECORDED, count_phrase
 from tomography_session_browser.domain.units import DEGREE
 from tomography_session_browser.domain.models import Sample
 from tomography_session_browser.parsers.mrc_parser import read_mrc_display_region, read_mrc_metadata
@@ -177,10 +177,10 @@ def exposure_metadata(model: ExposureThumbnailModel) -> list[tuple[str, str]]:
     dose = (
         f"{model.camera_dose_e_per_angstrom2:.2f} {electrons()}/Å²"
         if model.camera_dose_e_per_angstrom2 is not None
-        else "n/a"
+        else NOT_RECORDED
     )
     return [
-        ("Acquired", model.acquisition_time or "n/a"),
+        ("Acquired", model.acquisition_time or NOT_RECORDED),
         ("Cam. dose", dose),
     ]
 
@@ -218,7 +218,7 @@ def exposure_cell(model: ExposureThumbnailModel, image: graphics.FramedImage, ro
         [
             [
                 Paragraph(graphics.html_escape(label), styles.KEY_STYLE),
-                Paragraph(graphics.html_escape(value), styles.MUTED_STYLE if value == "n/a" else styles.SMALL_STYLE),
+                Paragraph(graphics.html_escape(value), styles.MUTED_STYLE if value == NOT_RECORDED else styles.SMALL_STYLE),
             ]
             for label, value in lines
         ],

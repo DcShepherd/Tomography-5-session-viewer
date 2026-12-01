@@ -17,6 +17,7 @@ from tomography_session_browser.ui.project_tree.panel import ProjectTreePanel
 from tomography_session_browser.ui.widgets.metadata_panel import MetadataPanel
 from tomography_session_browser.ui.dashboard.widget import SessionDashboard
 from tomography_session_browser.ui.widgets.loading_overlay import LoadingOverlay
+from tomography_session_browser.ui.icons import refresh_themed_icons
 
 THEME_SEED_DIAMETER_PX = 28
 THEME_SEED_ICON_OFFSET_PX = 19
@@ -179,5 +180,7 @@ class ThemeSwitch:
         else:
             # Hidden: recoloured when the Session tab is next shown.
             self.dashboard_stale = True
+        refresh_themed_icons(self.window)
+        refresh_themed_icons(self.window)
         self.loading_overlay.update()
 

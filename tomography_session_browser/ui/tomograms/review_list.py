@@ -17,7 +17,7 @@ from tomography_session_browser.presentation.tomogram_calibration import tomogra
 from tomography_session_browser.presentation.recorded_metrics import metric_number
 from tomography_session_browser.presentation.tomogram_tag_filters import TagFilter
 from tomography_session_browser.presentation.tomogram_list_filter import ListFilter, list_membership, keep_not_opened_membership
-from tomography_session_browser.presentation.design_tokens import (RADIUS_CONTROL, SPACE_M, SPACE_S, STATUS_TONE_COLOURS,
+from tomography_session_browser.presentation.design_tokens import (SPACE_M, SPACE_S, STATUS_TONE_COLOURS,
                                                                    TYPE_BODY, TYPE_CAPTION, ThemePalette, readable_tone)
 from tomography_session_browser.presentation.tomogram_state import ReviewSegment, TomogramViewState
 from tomography_session_browser.presentation.tomogram_movie_history import NO_MOVIES
@@ -25,6 +25,8 @@ from tomography_session_browser.presentation.tomogram_versions import review_ver
 from tomography_session_browser.presentation.viewer_entries import GroupHeader
 from tomography_session_browser.ui.motion import ItemHoverAnimator, blend, veil
 from tomography_session_browser.ui.motion.selection import SelectionGlide
+from tomography_session_browser.ui.list_decorations import is_current_row, paint_row_card, paint_row_focus_ring, paint_row_line
+from tomography_session_browser.ui.widgets.focus_ring import OWN_RING_PROPERTY, keyboard_focus_shown, ring_colour
 from tomography_session_browser.ui.widgets.smooth_tree import SmoothScrollTree
 from tomography_session_browser.ui.theme import current_palette
 from tomography_session_browser.ui.icons import themed_icon
@@ -32,8 +34,13 @@ from tomography_session_browser.ui.tomograms.layout_controls import Versions
 from tomography_session_browser.ui.tomograms.count_columns import CountColumns, capture_tooltip, film_tooltip
 from tomography_session_browser.ui.viewer.constants import LIST_GROUP_SHOWN_ROLE, LIST_ROW_SINGLE_HEIGHT_PX, LIST_REFILL_VEIL_OPACITY, VIEWER_ENTRY_ROLE
 from tomography_session_browser.ui.viewer.group_rows import make_group_row, paint_group_row
+from tomography_session_browser.ui.viewer.list_chrome import (ListBand, ListBandRow, ListHeading, inset_list_column,
+                                                               level_filter_row)
 from tomography_session_browser.ui.viewer.list_rows import fit_list_name
-from tomography_session_browser.ui.filter_key import with_filter_key
+from tomography_session_browser.ui.filter_key import FILTER_KEY
+from tomography_session_browser.ui.shortcut_text import with_key
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
+from tomography_session_browser.ui.widgets.field import style_field
 
 
 class SelectorDelegate(QStyledItemDelegate):
@@ -89,14 +96,15 @@ def group_name_prefixes(rows: Iterable[TomogramRow]) -> dict[str, str]:
 
 
 class ReviewRowDelegate(QStyledItemDelegate):
-    """Rows as the other viewer lists draw them: a rounded fill, the selection
-    marker and a hairline. The whole name is one colour: strong and bold when
+    """Rows as the other viewer lists draw them: the shared card and line
+    (``list_decorations``) under the gliding selected card. The whole name is one colour: strong and bold when
     not opened, grey when opened (``name_colour``); an attention tag sits right."""
 
     def __init__(self, owner: TomogramList) -> None:
         super().__init__(owner)
         self.owner = owner
         self.selection_glide = SelectionGlide(owner.tree)
+        self.selection_glide.hover = owner.hover_animator
 
     def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:  # noqa: N802 - Qt API
         entry = index.data(VIEWER_ENTRY_ROLE)
@@ -120,13 +128,11 @@ class ReviewRowDelegate(QStyledItemDelegate):
         rect = option.rect.adjusted(0, 1, 0, -1)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = self.owner.hover_animator.progress(index)
-        fill = blend(QColor(theme.panel), QColor(theme.surface_alt), hover)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(fill)
-        painter.drawRoundedRect(rect.adjusted(2, 1, -2, -1), RADIUS_CONTROL, RADIUS_CONTROL)
+        paint_row_card(painter, option.rect, blend(QColor(theme.panel), QColor(theme.surface_alt), hover))
         self.selection_glide.paint(painter, option.rect)
-        painter.setPen(QPen(QColor(theme.border), 1))
-        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+        paint_row_line(painter, option.rect, QColor(theme.border))
+        if keyboard_focus_shown(option.widget) and is_current_row(option.widget, index):
+            paint_row_focus_ring(painter, option.rect, ring_colour(option.widget))
         left, right = rect.left() + SPACE_M, rect.right() - SPACE_M
         if self.owner.counts.visible:
             self.owner.counts.paint(painter, option, key)
@@ -198,9 +204,20 @@ class TomogramList(QWidget):
         self.scope_label = ""
         self.selected_key: str | None = None
         self.items_by_key: dict[str, QTreeWidgetItem] = {}
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE_S, 0, 0, 0)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        # The heading every list has (list column D1, L1b); this list never offers "Hide list".
+        self.heading = ListHeading("Tomograms", self)
+        column.addWidget(self.heading)
+        # The review segments stand in the band, level with the tabs.
+        self.band = ListBandRow(self)
+        column.addWidget(self.band)
+        layout = QVBoxLayout()
+        inset_list_column(layout)
+        layout.setContentsMargins(layout.contentsMargins().left(), SPACE_S, layout.contentsMargins().right(), 0)
         layout.setSpacing(SPACE_S)
+        column.addLayout(layout, 1)
         self.segment = Versions(self, label=lambda text: text.replace(" · ", " "))
         for label, key in (("All", ReviewSegment.ALL), ("Not opened", ReviewSegment.NOT_OPENED),
                            ("Needs attention", ReviewSegment.ATTENTION)):
@@ -216,10 +233,10 @@ class TomogramList(QWidget):
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.query = QLineEdit(self)
         self.query.setObjectName("viewerFilter")
-        self.query.setPlaceholderText("Filter tomograms…")
+        self.query.setPlaceholderText("Filter tomograms")
         self.query.setAccessibleName("Filter tomograms")
-        self.query.setToolTip(with_filter_key("Filter the tomograms by name"))
-        self.query.setClearButtonEnabled(True)
+        self.query.setToolTip(with_key("Filter the tomograms by name", FILTER_KEY))
+        style_field(self.query, search=True)
         self.sort = QComboBox(self)
         self.sort.setObjectName("tomogramSort")
         self.sort.addItems(SORTS)
@@ -231,6 +248,8 @@ class TomogramList(QWidget):
         self.tree = SmoothScrollTree(self)
         self.hover_animator = ItemHoverAnimator(self.tree)
         self.tree.setObjectName("viewerList")
+        # The current row carries the keyboard ring (``ReviewRowDelegate``).
+        self.tree.setProperty(OWN_RING_PROPERTY, True)
         self.tree.setProperty("tomogramReview", True)
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(0)
@@ -257,7 +276,8 @@ class TomogramList(QWidget):
         filters.setSpacing(SPACE_S)
         filters.addWidget(self.query, 1)
         filters.addWidget(self.sort)
-        layout.addWidget(self.segment.segments)
+        level_filter_row(self.sort)
+        self.band.set_content(self.segment.segments)
         layout.addLayout(filters)
         self.result_line = QWidget(self)
         self.result_line.setObjectName("viewerResultLine")
@@ -287,6 +307,12 @@ class TomogramList(QWidget):
         layout.addWidget(self.route_chip)
         layout.addWidget(self.tree, 1)
         self.refresh_theme()
+
+    def set_band(self, band: ListBand) -> None:
+        """Line the heading up with the scope line and the band with the tab bar."""
+
+        self.heading.set_band(band)
+        self.band.set_band(band)
 
     def install(self, payload: PreparedTomogramTab, *, rebuild: bool = True) -> None:
         self.rows = {row.tomogram.id: row for row in payload.rows}
@@ -440,12 +466,28 @@ class TomogramList(QWidget):
         self.refresh_counts()
         veil(self.tree.viewport(), QColor(current_palette().panel), start_opacity=LIST_REFILL_VEIL_OPACITY)
 
+    def filter_active(self) -> bool:
+        """True when any filter narrows the list: search, segment, route or tags."""
+
+        return (
+            bool(self.query.text())
+            or self.segment_key() != ReviewSegment.ALL
+            or self.route_keys is not None
+            or self.tag_filter.active
+        )
+
     def refresh_counts(self) -> None:
         self.counts.reflow()
-        self.result.setText(f"{len(self.ordered_keys)} of {len(self.rows)} shown")
+        # "n of N shown" says something only when a filter hides rows (D9 V2.4).
+        filtered = self.filter_active()
+        self.result.setText(f"{len(self.ordered_keys)} of {len(self.rows)} shown" if filtered else "")
+        self.result.setVisible(filtered)
         self.provenance.setText(f"from {self.scope_label}" if self.route_keys is not None else "")
         self.route_chip.setVisible(self.route_keys is not None)
-        self.clear_button.setVisible(bool(self.query.text()) or self.segment_key() != ReviewSegment.ALL or self.route_keys is not None or self.tag_filter.active)
+        self.clear_button.setVisible(filtered)
+        # An empty line would still take a row gap: the rows start level with
+        # an image tab's only while it is hidden (list column D1, Q8).
+        self.result_line.setVisible(filtered)
         not_opened = sum(key not in self.opened for key in self.rows)
         self.segment.setItemText(0, f"All · {len(self.rows)}")
         self.segment.setItemText(1, f"Not opened · {not_opened}")
@@ -462,7 +504,7 @@ class TomogramList(QWidget):
 
     def refresh_theme(self) -> None:
         for index in range(self.sort.count()):
-            self.sort.setItemIcon(index, themed_icon("arrow-up-down", size=14))
+            self.sort.setItemIcon(index, themed_icon("arrow-up-down", size=ICON_STANDARD))
         for slot in self.counts.slots:
             slot.refresh_theme()
         self.counts.reflow()
@@ -526,8 +568,8 @@ class TomogramList(QWidget):
             return
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
-        menu.addAction("Captures…", lambda: self.capture_column.requested.emit(key))
-        movies = menu.addAction("Movies…", lambda: self.movie_column.requested.emit(key))
+        menu.addAction("Captures", lambda: self.capture_column.requested.emit(key))
+        movies = menu.addAction("Movies", lambda: self.movie_column.requested.emit(key))
         # Unknown while the count loads: the menu then says so itself.
         if self.movie_column.available and not self.movie_column.counts.get(key, 0):
             movies.setEnabled(False)

@@ -59,7 +59,7 @@ class PixelSizePrompt(QFrame):
         self.suggestion_row.setContentsMargins(0, 0, 0, 0)
         self.suggestion_row.setSpacing(SPACE_XS)
         self.values.addWidget(self.suggestions, 1)
-        self.several = QPushButton("Apply to several…", self)
+        self.several = QPushButton("Apply to several", self)
         self.several.setObjectName("tomogramPromptOutline")
         self.several.setToolTip("Use this voxel size for other versions that need one. You review the list first.")
         self.several.clicked.connect(self.open_review)
@@ -143,5 +143,5 @@ class PixelSizeApplied(QFrame):
         self.text.style().polish(self.text)
         self.undo_button.setVisible(undo)
         self.close_button.setToolTip("Close this message. You cannot undo after you close it." if undo
-                                     else "Close this message.")
+                                     else "Close this message")
         self.show()

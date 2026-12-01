@@ -43,6 +43,11 @@ def _rows(text: str, columns: int, name: str) -> tuple[tuple[Decimal, ...], ...]
     return tuple(rows)
 
 
+def parse_angles(text: str, name: str) -> tuple[float, ...]:
+    """One angle for each line of a ``.rawtlt`` or ``.tlt`` file."""
+    return tuple(float(row[0]) for row in _rows(text, 1, name))
+
+
 def parse_transforms(tlt: str | None, xf: str | None) -> RecordedAlignment:
     """The angles and transforms from the two files' text; None means the file is absent."""
     missing = [name for name, text in (('.tlt', tlt), ('.xf', xf)) if text is None]

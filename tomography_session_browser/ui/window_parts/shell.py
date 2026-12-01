@@ -30,16 +30,16 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from tomography_session_browser.ui.shell.chrome import (
-    CONTEXT_DOCK_MIN_WIDTH_PX,
-    TAB_LABELS,
-)
+from tomography_session_browser.ui.shell.chrome import TAB_LABELS
+from tomography_session_browser.ui.shell.context_placement import CONTEXT_DOCK_MIN_WIDTH_PX
 from tomography_session_browser.ui.filter_key import FILTER_ACTION_TEXT, FILTER_HELP_ID, FILTER_KEY
 from tomography_session_browser.ui.viewer.list_rows import status_chip_tone
 from tomography_session_browser.ui.tab_registry import TAB_SPECS
+from tomography_session_browser.ui.dashboard.widget import SessionDashboard
 from tomography_session_browser.ui.tomograms.tab import TomogramTab
 from tomography_session_browser.ui.shell.side_column import SideColumn
 from tomography_session_browser.ui.shell.tomogram_focus import TomogramFocus
+from tomography_session_browser.ui.shell.work_area import WorkArea
 from tomography_session_browser.ui.viewer.viewer_tab import ViewerTab
 from tomography_session_browser.ui.branding import (
     TitleBarLockup,
@@ -96,8 +96,12 @@ from tomography_session_browser.ui.window_parts.state import (
     WindowState,
 )
 from tomography_session_browser.ui.window_parts.support import first_run_window_rect, panel_header, FIRST_RUN_MAX_SIZE, SIDE_PANEL_INSET_PX
+from tomography_session_browser.presentation.stack_choice import SERIES_SECTION, STACK_SECTIONS
 from tomography_session_browser.presentation.tab_keys import TabKey
 from tomography_session_browser.presentation.navigation_history import IDLE_TEXT
+from tomography_session_browser.ui.shortcut_text import with_key
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD, ICON_TOOLBAR
+from tomography_session_browser.ui.icons import icon_size
 
 class WindowShell(QObject):
     def __init__(self, window: QMainWindow, state: WindowState, ui: WindowUi, parts: WindowParts) -> None:
@@ -133,7 +137,7 @@ class WindowShell(QObject):
         toolbar = QToolBar("Main")
         toolbar.setObjectName("mainToolbar")
         toolbar.setMovable(False)
-        toolbar.setIconSize(QSize(18, 18))
+        toolbar.setIconSize(icon_size(ICON_TOOLBAR))
         # Set once. Each button's own style is then fitted per step
         # (``_fit_toolbar``); changing the toolbar's style would reset them all.
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -162,7 +166,7 @@ class WindowShell(QObject):
         # project panel.
         self.ui.open_action = self.parts.shell.action(
             "folder-plus",
-            LOAD_SESSIONS_TITLE + "…",
+            LOAD_SESSIONS_TITLE,
             "Load acquisition sessions or Warp, IMOD, AreTomo3, Scipion or reconstruction folders. "
             "You can load several or drop them onto Project.",
             QKeySequence.StandardKey.Open,
@@ -172,7 +176,7 @@ class WindowShell(QObject):
         toolbar.addAction(self.ui.open_action)
 
         self.ui.refresh_action = self.parts.shell.action(
-            "refresh", "Refresh", "Reload the currently opened session folders.", QKeySequence.StandardKey.Refresh,
+            "refresh", "Refresh", "Reload the currently opened session folders", QKeySequence.StandardKey.Refresh,
             identity="shell.refresh",
         )
         self.ui.connections.append(lambda signal=self.ui.refresh_action.triggered: signal.connect(self.parts.loading.refresh_session))
@@ -181,7 +185,12 @@ class WindowShell(QObject):
         self.ui.connections.append(lambda: self.parts.context_panel.sources.refresh_requested.connect(self.parts.project.refresh_processing_source))
         self.ui.connections.append(lambda: self.parts.context_panel.sources.remove_requested.connect(self.parts.project.remove_processing_source))
         self.ui.connections.append(lambda: self.parts.context_panel.sources.read_as_requested.connect(self.parts.project.change_source_read_as))
+        self.ui.connections.append(lambda: self.parts.context_panel.sources.denoised_requested.connect(self.parts.project.change_source_denoised))
         self.ui.connections.append(lambda: self.parts.context_panel.metadata.set_row_action("Read as", self.parts.project.read_as_button))
+        self.ui.connections.append(lambda: self.parts.context_panel.sources.stacks_requested.connect(self.parts.project_stacks.change))
+        self.ui.connections.append(lambda: self.parts.context_panel.metadata.set_section_lines(SERIES_SECTION, self.parts.project_stacks.series_line))
+        for title in STACK_SECTIONS:
+            self.ui.connections.append(lambda title=title: self.parts.context_panel.metadata.set_section_lines(title, self.parts.project_stacks.stack_line))
         self.ui.connections.append(lambda: self.parts.context_panel.tomogram.parent_requested.connect(self.parts.viewers.open_tomogram_parent))
         self.ui.connections.append(lambda: self.parts.context_panel.tomogram.alignment_requested.connect(self.parts.link_review.alignment_requested))
 
@@ -216,7 +225,7 @@ class WindowShell(QObject):
 
         # Report action -------------------------------------------------------
         self.ui.report_action = self.parts.shell.action(
-            "file-text", "Report", "Make a PDF report of the loaded sessions or processing folders.", QKeySequence.StandardKey.Print,
+            "file-text", "Report", "Make a PDF report of the loaded sessions or processing folders", QKeySequence.StandardKey.Print,
             identity="shell.report",
         )
         self.ui.report_action.setEnabled(False)
@@ -231,7 +240,7 @@ class WindowShell(QObject):
 
         # View / theme actions ------------------------------------------------
         self.ui.project_panel_action = self.parts.shell.action(
-            "panel-left", "Project", "Show or hide the project / session tree.", "Ctrl+1",
+            "panel-left", "Project", "Show or hide the project / session tree", "Ctrl+1",
             identity="shell.project_panel",
         )
         self.ui.project_panel_action.setCheckable(True)
@@ -240,7 +249,7 @@ class WindowShell(QObject):
         toolbar.addAction(self.ui.project_panel_action)
 
         self.ui.context_panel_action = self.parts.shell.action(
-            "panel-right", "Context", "Show or hide the context / metadata panel.", "Ctrl+2",
+            "panel-right", "Context", "Show or hide the context / metadata panel", "Ctrl+2",
             identity="shell.context_panel",
         )
         self.ui.context_panel_action.setCheckable(True)
@@ -249,7 +258,7 @@ class WindowShell(QObject):
         toolbar.addAction(self.ui.context_panel_action)
 
         self.ui.theme_action = self.parts.shell.action(
-            "moon", "Theme", "Switch between dark and light themes.", "Ctrl+Shift+T",
+            "moon", "Theme", "Switch between dark and light themes", "Ctrl+Shift+T",
             identity="shell.theme",
         )
         self.ui.theme_action.setCheckable(True)
@@ -265,7 +274,7 @@ class WindowShell(QObject):
             lambda _checked=False: self.parts.context.focus_active_tab_filter()))
         self.window.addAction(self.ui.filter_action)
 
-        self.help_action = self.action("help", "Help", "Show keyboard shortcuts and controls.", "F1",
+        self.help_action = self.action("help", "Help", "Show keyboard shortcuts and controls", "F1",
             identity="shell.help",
         )
         self.help_action.setObjectName("shortcutHelpAction")
@@ -312,7 +321,7 @@ class WindowShell(QObject):
     ) -> QAction:
         """Create a QAction with a themed icon and remember it for theme changes."""
 
-        action = QAction(themed_icon(icon_name), label, self.window)
+        action = QAction(themed_icon(icon_name, size=ICON_TOOLBAR), label, self.window)
         # Toolbar buttons show ``iconText``; menus, tooltips and ``text()``
         # keep the plain label. Qt's text-beside-icon layout hard-codes a
         # 4 px gap that style sheets cannot widen, so the icon butted against
@@ -324,8 +333,7 @@ class WindowShell(QObject):
             # Qt only appends the shortcut to menu text, never to a toolbar
             # tooltip, so spell it out — otherwise the bindings are
             # undiscoverable.
-            hint = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
-            tooltip = f"{tooltip}  ({hint})" if hint else tooltip
+            tooltip = with_key(tooltip, action.shortcut())
         action.setToolTip(tooltip)
         action.setData(icon_name)  # remember the icon source for refresh
         self.ui.theme_actions.append(action)
@@ -341,7 +349,7 @@ class WindowShell(QObject):
             if action is self.ui.theme_action:
                 name = "sun" if self.ui.theme_action.isChecked() else "moon"
             if isinstance(name, str):
-                action.setIcon(themed_icon(name))
+                action.setIcon(themed_icon(name, size=ICON_TOOLBAR))
         self.parts.shell.refresh_tab_icons()
 
 
@@ -349,7 +357,7 @@ class WindowShell(QObject):
         """Re-render entity tab icons after the active palette changes."""
 
         for index, label in enumerate(TAB_LABELS):
-            self.ui.tabs.setTabIcon(index, themed_icon(TAB_ICONS[label], size=16))
+            self.ui.tabs.setTabIcon(index, themed_icon(TAB_ICONS[label], size=ICON_STANDARD))
 
 
     def schedule_settings_save(self) -> None:
@@ -415,11 +423,9 @@ class WindowShell(QObject):
         # Last-active tab.
         if settings.last_tab in TAB_LABELS:
             self.ui.tabs.setCurrentIndex(TAB_LABELS.index(settings.last_tab))
-        # Tab changes need to be persisted.
+        # Tab changes need to be persisted. ``on_tab_changed`` is the one
+        # tab-change slot that changes geometry (list column D1, plan 5.4).
         self.ui.connections.append(lambda signal=self.ui.tabs.currentChanged: signal.connect(self.parts.context.on_tab_changed))
-        # The tab being looked at keeps its name when the bar is short of room. (An open
-        # The chrome owner's geometry watcher follows the current list column.
-        self.ui.connections.append(lambda signal=self.ui.tabs.currentChanged: signal.connect(lambda _index: self.parts.chrome.refit_tabs_for_current()))
 
 
     def apply_initial_geometry(self) -> None:
@@ -517,6 +523,8 @@ class WindowShell(QObject):
         self.ui.context_panel = self.parts.context_panel.metadata
         self.ui.connections.append(lambda signal=self.ui.context_panel.title_changed: signal.connect(lambda _title: self.parts.context.sync_context_heading()))
         self.ui.side_column = SideColumn(panel, self.ui.context_dock)
+        self.ui.connections.append(lambda signal=self.ui.context_panel.title_changed: signal.connect(
+            self.ui.side_column.set_context_title))
         self.ui.connections.append(lambda: self.ui.side_column.image_dismissed.connect(
             lambda: self.ui.tomogram_tab.image_button.setChecked(False)))
         self.ui.context_dock.setWidget(self.ui.side_column)
@@ -525,6 +533,8 @@ class WindowShell(QObject):
         # (plan D2): ``_update_context_drawer_mode``.
         self.ui.context_shell = self.ui.side_column
         self.ui.context_drawer = PanelDrawer(self.window)
+        # Under a short list the same panel stands in the list column (D9 V4):
+        # the work area's holder.
         self.ui.connections.append(lambda signal=self.ui.context_drawer.escape_pressed: signal.connect(self.parts.chrome.close_context_drawer_from_keyboard))
         self.ui.context_drawer.stay_under = lambda: self.ui.loading_overlay
         self.ui.context_drawer.toggle_control = lambda: self.ui.main_toolbar.widgetForAction(self.ui.context_panel_action)
@@ -535,18 +545,17 @@ class WindowShell(QObject):
         # and each page are in the window before a page's content is built,
         # so every widget is created where it will be styled and polished
         # once, rather than built parentless and re-polished when it is
-        # reparented into the window.
-        container = QWidget(self.window)
-        container.setObjectName("centralShell")
-        outer = QVBoxLayout(container)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
+        # reparented into the window. The work area holds the scope line and
+        # the tabs on the left and one list column on the right (D1); each
+        # review tab builds its list in its slot of that column.
+        container = self.ui.work_area = WorkArea(self.window)
+        outer = container.left.layout()
         # One header above every page, so scope, section, selection, filters
         # and borrowed Atlas context are stated on all of them rather than
         # only on the dashboard.
-        self.ui.context_header = ContextHeader(container)
+        self.ui.context_header = ContextHeader(container.left)
         outer.addWidget(self.ui.context_header)
-        self.ui.tabs = QTabWidget(container)
+        self.ui.tabs = QTabWidget(container.left)
         outer.addWidget(self.ui.tabs, stretch=1)
         self.window.setCentralWidget(container)
         self.ui.connections.append(lambda: self.ui.session_dashboard.empty_state_action_requested.connect(
@@ -556,7 +565,7 @@ class WindowShell(QObject):
         tab_bar = SlidingTabBar(self.ui.tabs)
         tab_bar.focus_fallback = lambda: self.parts.chrome.give_focus_to_page()
         self.ui.tabs.setTabBar(tab_bar)
-        self.ui.tabs.setIconSize(QSize(16, 16))
+        self.ui.tabs.setIconSize(icon_size(ICON_STANDARD))
         for spec in TAB_SPECS:
             label = spec.key
             tab = QWidget(self.ui.tabs)
@@ -565,10 +574,16 @@ class WindowShell(QObject):
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(0)
             index = self.ui.tabs.addTab(tab, spec.label)
-            self.ui.tabs.setTabIcon(index, themed_icon(TAB_ICONS[label], size=16))
-            content = spec.factory(label, self.ui, self.parts, tab)
+            self.ui.tabs.setTabIcon(index, themed_icon(TAB_ICONS[label], size=ICON_STANDARD))
+            slot = container.add_slot(label) if spec.has_list else None
+            content = spec.factory(label, self.ui, self.parts, tab, slot)
             if isinstance(content, (ViewerTab, TomogramTab)):
                 self.ui.review_tabs[label] = content
+                container.attach(label, content)
+                if isinstance(content, TomogramTab):
+                    content.focus_layout.work_area = container  # Focus measures the work area (P10).
+            elif not spec.has_list and isinstance(content, SessionDashboard):
+                container.add_page_without_list(label)
             if isinstance(content, ViewerTab):
                 viewer_tab = content
                 self.ui.viewer_tabs[label] = viewer_tab
@@ -585,6 +600,17 @@ class WindowShell(QObject):
             # shown: most of the window's widgets are on hidden pages.
             mark_theme_region(tab)
         container.installEventFilter(self.window)
+        # Each list's heading and status segments stand level with the scope
+        # line and the tab bar.
+        container.track_band(self.ui.context_header, tab_bar)
+        # One page inset for every page, from the work area's height (Q5).
+        container.resized.connect(lambda: container.apply_page_inset(self.ui.review_tabs))
+        # A drag of the list moves the left column's edge: the scope line and
+        # the tabs fit again (5.8).
+        container.splitterMoved.connect(lambda *_args: self.parts.chrome.fit_left_column())
+        # So does a new width for the column from Context or Focus, or a tab
+        # gaining or losing its last row (only a shown window fits).
+        container.reservation_changed.connect(lambda: self.parts.chrome.fit_left_column())
         # Context is refreshed once all components are constructed.
 
 

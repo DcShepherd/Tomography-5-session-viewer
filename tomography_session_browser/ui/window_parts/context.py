@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QTextEdit,
 )
+from tomography_session_browser.ui.shell.context_placement import Placement
 from tomography_session_browser.ui.shell.chrome import (
     TAB_LABELS,
 )
@@ -26,8 +27,8 @@ from tomography_session_browser.domain.models import (
     BatchPosition,
     Sample,
     Session,
-    TiltSeries,
 )
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.presentation.scopes import LinkedSampleGroup
 from tomography_session_browser.diagnostics.profiling import (
     record_aggregate_phase,
@@ -39,10 +40,10 @@ from tomography_session_browser.presentation.tomogram_context import TomogramCon
 from tomography_session_browser.presentation.processing_context import ProcessingContext, processing_context
 from tomography_session_browser.presentation.dashboard.tomogram_summary_input import summary_input
 from tomography_session_browser.presentation.dashboard.summary import ProcessingSummary
+from tomography_session_browser.presentation.stack_choice import stack_match
 from tomography_session_browser.presentation.workspace import EntityKind
 from tomography_session_browser.presentation.context_stack import (
     ContextStack,
-    borrowed_atlas_note,
     build_context_stack,
     describe_scope_value,
 )
@@ -72,6 +73,11 @@ from tomography_session_browser.presentation.describe.context import (
     describe_project_group,
 )
 
+from tomography_session_browser.presentation.describe.displayed_frame import (
+    DisplayedFrame, ShownFrame, series_frame_lines, stack_frame_lines,
+)
+from tomography_session_browser.presentation.describe.project_stacks import project_stack_text
+
 LOGGER = logging.getLogger("tomography_session_browser.ui.main_window")
 from tomography_session_browser.ui.window_parts.contracts import (
     WindowParts,
@@ -81,10 +87,10 @@ from tomography_session_browser.ui.window_parts.state import (
     WindowState,
 )
 from tomography_session_browser.ui.window_parts.support import (
-    compact_pair,
     LOGGER,
 )
 from tomography_session_browser.presentation.tab_keys import TabKey
+from tomography_session_browser.services.navigation import tab_label_for_object
 from tomography_session_browser.presentation.tomogram_selection import AllTomograms, FolderTomograms
 
 class ContextController(QObject):
@@ -114,7 +120,10 @@ class ContextController(QObject):
             # every single tab switch.
             self.parts.shell.schedule_settings_save()
             generation = self.state.review.session_context_sync_generation
-            self.parts.shell.sync_image_settings()
+            # The one tab-change slot that changes geometry (list column D1,
+            # plan 5.4). Focus in the leaving list goes to the new page.
+            work = self.ui.work_area
+            self.parts.chrome.hand_focus_to_page(work.column)
             viewer_tab = self.ui.review_tabs.get(label)
             if isinstance(viewer_tab, TomogramTab):
                 viewer_tab.activate()
@@ -126,12 +135,20 @@ class ContextController(QObject):
                     preserve_scope or viewer_tab.current_object() is None
                 ):
                     # Describing an item costs 25-100 ms, so it waits for the
-                    # page's first paint, like the Session tab below.
+                    # page's first paint, like the Session tab below. A switch
+                    # that moves Context describes now: the glide's picture is
+                    # then of the new item, never the old one (J1).
                     shown = (self.ui.context_panel.text(), self.ui.context_panel.toPlainText())
-                    self.parts.context.defer_until_page_repaint(
-                        generation,
-                        lambda: self.parts.context.describe_tab_display(viewer_tab, shown),
-                    )
+                    if self.parts.chrome.context_placement.switch_moves_context():
+                        self.parts.context.describe_tab_display(viewer_tab, shown)
+                        # The glide is the motion: the panel's own fade would
+                        # put the old item's picture in the glide's picture.
+                        self.parts.context_panel.transition.end("geometry")
+                    else:
+                        self.parts.context.defer_until_page_repaint(
+                            generation,
+                            lambda: self.parts.context.describe_tab_display(viewer_tab, shown),
+                        )
             elif label == TabKey.SESSION:
                 if self.parts.theme.dashboard_stale:
                     # The theme changed while this tab was hidden. Recoloured
@@ -143,6 +160,12 @@ class ContextController(QObject):
                 # until the handler returns, so keep the panel correct but
                 # allow one repaint turn before doing that secondary work.
                 self.parts.context.defer_until_page_repaint(generation, self.parts.context.sync_context_panel_to_active_scope)
+            self.parts.shell.sync_image_settings()
+            # Context leaves the old slot, the new slot shows, Context stacks
+            # in it if it should: the column's width is written once (Q9 a).
+            self.parts.chrome.context_placement.reconcile(lambda: work.switch_to(label))
+            self.parts.chrome.refit_tabs_for_current()
+            work.fade_in(label)
             self.parts.context.refresh_context_header()
             self.parts.context.sync_context_heading()
 
@@ -277,9 +300,12 @@ class ContextController(QObject):
         elif command == EMPTY_COMMAND_RETURN_TO_SCOPE:
             self.ui.tabs.setCurrentIndex(TAB_LABELS.index(TabKey.SESSION))
         elif command == EMPTY_COMMAND_SHOW_METADATA:
-            if self.parts.chrome.drawer_mode:
+            placement = self.parts.chrome.placement
+            if placement is Placement.DRAWER:
                 self.parts.chrome.show_context_action_checked(True)
                 self.parts.chrome.open_context_drawer(True)
+            elif placement is Placement.STACKED:
+                pass  # already shown, under the list: never an empty dock
             else:
                 self.ui.context_dock.show()
                 self.ui.context_dock.raise_()
@@ -313,7 +339,7 @@ class ContextController(QObject):
                 break
         clipboard = QApplication.clipboard()
         if not details or clipboard is None:
-            self.parts.context.show_toast("There are no details to copy.")
+            self.parts.context.show_toast("There are no details to copy")
             return
         clipboard.setText(details)
 
@@ -417,6 +443,7 @@ class ContextController(QObject):
             selection_name=selection_name,
             marker_name=marker_name,
             relationship=relationship,
+            atlas_source=self.parts.context.scope_atlas_source(scope_value),
             filter_text=filter_text,
             filter_visible=filter_visible,
             filter_total=filter_total,
@@ -442,19 +469,33 @@ class ContextController(QObject):
 
 
     def scope_relationship_note(self, scope_value: Scope) -> str:
-        """Borrowed-Atlas or unresolved-link context for the current scope.
+        """Unresolved-link context for the current scope.
 
         Every warning is stated, not just the first. A group with two
         unresolved links had the second silently dropped, and the notes row is
         already built to carry several items — the label elides and its tooltip
-        keeps the full text.
+        keeps the full text. A borrowed atlas is not a note any more: it sits
+        on the scope line (``scope_atlas_source``, D9 V3.1).
         """
 
-        if isinstance(scope_value, ProjectTreeGroup):
-            if scope_value.warnings:
-                return " · ".join(scope_value.warnings)
-            if scope_value.kind == "linked" and scope_value.atlas_session is not None:
-                return borrowed_atlas_note(scope_value.atlas_session.name)
+        if isinstance(scope_value, ProjectTreeGroup) and scope_value.warnings:
+            return " · ".join(scope_value.warnings)
+        return ""
+
+    def scope_atlas_source(self, scope_value: Scope) -> str:
+        """The session a linked group borrows its atlas from, or "".
+
+        Only when the link resolved: a group with link warnings states them in
+        the notes row instead, as before.
+        """
+
+        if (
+            isinstance(scope_value, ProjectTreeGroup)
+            and not scope_value.warnings
+            and scope_value.kind == "linked"
+            and scope_value.atlas_session is not None
+        ):
+            return scope_value.atlas_session.name
         return ""
 
 
@@ -494,54 +535,31 @@ class ContextController(QObject):
             return
         if self.state.review.preserve_tree_root_context and not self.parts.context_panel.describes(value):
             return
-        if not isinstance(value, TiltSeries):
-            return
         viewer = self.ui.viewer_tabs.get(TabKey.TILT_SERIES)
-        if self.ui.tabs.currentIndex() != TAB_LABELS.index(TabKey.TILT_SERIES) or viewer is None or viewer.current_object() is not value:
+        if (value is None or self.ui.tabs.currentIndex() != TAB_LABELS.index(TabKey.TILT_SERIES)
+                or viewer is None or viewer.current_object() is not value):
             return
         self.parts.context_panel.show_item(self.parts.scopes.label_for(value),
                                            self.with_frame(value, viewer, frame_index, frame_count), item=value)
 
-    def with_frame(self, value: TiltSeries, viewer: ViewerTab, frame_index: int | None, frame_count: int) -> str:
-        """A tilt series' description followed by the frame its viewer displays."""
-        return "\n\n".join((self.parts.context.context_description(value),
-                            "\n".join(self.frame_context_lines(viewer, value, frame_index, frame_count))))
+    def with_frame(self, value: Any, viewer: ViewerTab, frame_index: int | None, frame_count: int) -> str:
+        """The description of a Tilt series tab item with the frame its viewer displays (one ``FrameAxis``)."""
+        scrubber = viewer.parts.frame_scrubber
+        frame = (scrubber.displayed_text(frame_count) if frame_index is None
+                 else ShownFrame(scrubber.axis_of(value, frame_count), frame_index))
+        return self.parts.context.context_description(value, frame)
 
     def displayed_description(self, value: Any) -> str:
         """The text ``set_context`` shows for ``value``: the tilt series on its page adds its displayed frame.
 
         Tools that check the panel compare against this, so they cannot drift from it (GR-07).
         """
-        if (isinstance(value, TiltSeries) and value is self.parts.context.page_item()
+        if (tab_label_for_object(value) == TabKey.TILT_SERIES and value is self.parts.context.page_item()
                 and not self.state.review.suppress_viewer_context):
             viewer = self.ui.viewer_tabs[TabKey.TILT_SERIES]
             return self.with_frame(value, viewer, viewer.parts.frame_scrubber.displayed_frame_index(),
                                    viewer.slice_slider.maximum() + 1)
         return self.parts.context.context_description(value)
-
-    def frame_context_lines(self, viewer: ViewerTab, value: TiltSeries, frame_index: int | None, frame_count: int) -> list[str]:
-        scrubber = viewer.parts.frame_scrubber
-        pending = scrubber.pending_text(frame_count)
-        if frame_index is None:
-            return [scrubber.frame_text(frame_count).replace("\n", "; ")]
-        lines = [
-            "Displayed frame:",
-            f"  Frame: {frame_index + 1} of {frame_count}",
-            f"  Raw stack index: {frame_index}",
-        ]
-        angle = self.parts.viewers.tilt_angle_for(value, frame_index)
-        source = self.parts.viewers.frame_angle_source(value, frame_count)
-        if angle is not None:
-            lines.append(f"  Tilt angle: {angle}")
-        lines.append(f"  Angle source: {source}")
-        frame_metadata = self.parts.viewers.frame_metadata_for(value, frame_index)
-        if frame_metadata:
-            beam_shift = compact_pair(frame_metadata.get("beam_shift_x"), frame_metadata.get("beam_shift_y"))
-            if beam_shift:
-                lines.append(f"  Beam shift X/Y: {beam_shift}")
-        if pending:
-            lines.append(f"  {pending}")
-        return lines
 
 
     def sync_context_heading(self) -> None:
@@ -610,7 +628,7 @@ class ContextController(QObject):
             return tomogram_context(value, tab.volume() if current else None, workspace.tomogram_links.get(value.id),
                 tab.state.spacing_override if current else None, source=sources[0] if len(sources) == 1 else None,
                 parents=tuple(workspace.entities(EntityKind.TILT_SERIES)), alignment=workspace.alignment_links.get(value.id),
-                denoising=workspace.denoising_links.get(value.id))
+                denoising=workspace.denoising_links.get(value.id), stack=self.parts.viewers.listed_stack(value.id))
         if isinstance(value, AllTomograms | FolderTomograms) or (isinstance(value, ProjectTreeGroup) and value.processing_source is not None):
             payload = summary_input(workspace, value, self.state.review.tomogram_sort, self.state.review.tomogram_review)
             displayed = self.ui.session_dashboard._model
@@ -619,12 +637,18 @@ class ContextController(QObject):
                     and not payload.notice):
                 from dataclasses import replace
                 payload = replace(payload, notice=displayed.summary.notice)
-            return processing_context(payload, self.state.review.source_reads)
+            stacks = {source.id: match for source in payload.sources if (match := stack_match(workspace, source)) is not None}
+            return processing_context(payload, self.state.review.source_reads, stacks)
         return None
 
-    def context_description(self, value: Any) -> str:
+    def context_description(self, value: Any, frame: DisplayedFrame = None) -> str:
+        """``value``'s Context text; ``frame``, for a Tilt series tab item, adds the frame its viewer displays."""
+        if isinstance(value, ProjectStack):
+            return project_stack_text(value, self.state.review.workspace, stack_frame_lines(value, frame))
         if model := self.context_model(value):
             return model.to_text()
+        if frame is not None:
+            return "\n\n".join((self.context_description(value), "\n".join(series_frame_lines(value, frame))))
         batch_tab = self.ui.viewer_tabs.get(TabKey.BATCH_POSITION)
         return ContextDescriber(self.state.review.workspace, self.parts.scopes.context_for_object, self.state.review.source_reads).describe(
             value,

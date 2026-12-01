@@ -13,7 +13,6 @@ class LinkButton(QToolButton):
         self.setText(text)
         self.setAutoRaise(True)
         self.setToolTip(tooltip)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -25,9 +24,8 @@ class LinkButton(QToolButton):
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
         if event.type() == QEvent.Type.EnabledChange:
-            self.setCursor(Qt.CursorShape.PointingHandCursor if self.isEnabled() else Qt.CursorShape.ArrowCursor)
             if not self.isEnabled() and not self.toolTip():
-                self.setToolTip("Unavailable for the current selection.")
+                self.setToolTip("Unavailable for the current selection")
 
 
 link_button = LinkButton

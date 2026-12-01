@@ -2,6 +2,7 @@
 from __future__ import annotations
 from typing import Mapping, Sequence
 from reportlab.platypus import Paragraph, Table
+from tomography_session_browser.domain.display_names import NOT_RECORDED
 from tomography_session_browser.domain.units import ANGSTROM_PER_PIXEL, DEGREE
 from tomography_session_browser.presentation.formatting import format_tilt_angle
 from tomography_session_browser.domain.models import BatchPosition, TiltSeries
@@ -60,17 +61,17 @@ def acquisition_settings_rows(
 
     return [
         ("Stack pixel size", format_pixel_size(pixel_sizes, ANGSTROM_PER_PIXEL)),
-        ("Original pixel", format_pixel_size(original, ANGSTROM_PER_PIXEL) if original else "n/a"),
+        ("Original pixel", format_pixel_size(original, ANGSTROM_PER_PIXEL) if original else NOT_RECORDED),
         ("Binning", format_set(binnings, suffix="×")),
         ("Magnification", format_set([f"{v:g}" for v in magnifications])),
-        ("Target defocus", format_target_defocus_values(target_def)),
+        ("Target defocus", format_target_defocus_values(target_def, missing=NOT_RECORDED)),
         (
             "Tilt range",
             f"{format_tilt_angle(tilt_lo)} to {format_tilt_angle(tilt_hi)}"
             if tilt_lo is not None and tilt_hi is not None
-            else "n/a",
+            else NOT_RECORDED,
         ),
-        ("Tilt increment", format_set([f"{v:g}{DEGREE}" for v in increments])),
+        ("Tilt step", format_set([f"{v:g}{DEGREE}" for v in increments])),
         ("Expected images", format_count_set(expected)),
         ("Observed images", format_count_set(observed)),
         ("Exposure time", format_set([f"{v:g} s" for v in exposures])),
@@ -126,7 +127,7 @@ def acquisition_settings_table(
     """Acquisition settings as the dashboard's metric grid.
 
     Each setting is an uppercase caption over a monospace readout, five to a
-    line, like the Collection health card. A missing value reads "n/a" in the
+    line, like the Collection health card. A missing value reads "Not recorded" in the
     muted colour so it is visibly an absence rather than a value.
     """
 
@@ -145,7 +146,7 @@ def acquisition_settings_table(
         line = len(data)
         data.append([Paragraph(graphics.html_escape(label), styles.KEY_STYLE) if label else "" for label, _value in chunk])
         data.append([
-            Paragraph(graphics.html_escape(value), styles.VALUE_MUTED_STYLE if value == "n/a" else styles.VALUE_STYLE) if label else ""
+            Paragraph(graphics.html_escape(value), styles.VALUE_MUTED_STYLE if value == NOT_RECORDED else styles.VALUE_STYLE) if label else ""
             for label, value in chunk
         ])
         style.extend([

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from tomography_session_browser.domain.identity import entity_key_text
 from tomography_session_browser.domain.models import Atlas, BatchPosition, Overview, Sample, SearchMap, SearchTile, Session, TiltSeries
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.presentation.dashboard.models import DashboardEntityScope, LinkedAtlasDashboardScope
 from tomography_session_browser.presentation.project_tree import ProjectTreeGroup, session_key
 from tomography_session_browser.presentation.scopes import EntityGroup, LinkedSampleGroup
@@ -38,7 +39,7 @@ def scope_key(value: object) -> str:
         # Lengths make labels and child keys unambiguous even when they contain separators.
         parts = [value.label, *(entity_key_text(child) for child in value.values)]
         return 'entity-group:' + ''.join(f'{len(part)}:{part}' for part in parts)
-    if isinstance(value, Atlas | Overview | SearchMap | SearchTile | BatchPosition | TiltSeries):
+    if isinstance(value, Atlas | Overview | SearchMap | SearchTile | BatchPosition | TiltSeries | ProjectStack):
         return entity_key_text(value)
     raise TypeError(f'Unsupported navigation scope: {type(value).__name__}')
 

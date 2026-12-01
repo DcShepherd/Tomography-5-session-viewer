@@ -1,7 +1,8 @@
 """The count slots at the right of each review row: film (saved movies) and camera (captures).
 
-One owner does the geometry, the hit test, hover, press, the cursor and the
-tooltip for both slots, so the hand cursor never fights a second event filter.
+One owner does the geometry, the hit test, hover, press and the tooltip for
+both slots, so hover never fights a second event filter. The cursor stays the
+arrow, as on every control (polish batch 4).
 Both slots have one width, so their numbers line up. A slot keeps its place only
 while some listed row has something to count in it.
 """
@@ -14,6 +15,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, Q
 from PySide6.QtWidgets import QStyle, QToolTip
 
 from tomography_session_browser.presentation.design_tokens import RADIUS_CONTROL, SPACE_S, TYPE_CAPTION
+from tomography_session_browser.presentation.formatting import sentences
 from tomography_session_browser.presentation.tomogram_movie_history import movie_count_tooltip
 from tomography_session_browser.ui.icons import themed_icon
 from tomography_session_browser.ui.theme import current_palette
@@ -200,7 +202,6 @@ class CountColumns(QObject):
             hover = hit or (None, None)
             if hover != self.hover:
                 self.hover = hover
-                watched.setCursor(Qt.CursorShape.PointingHandCursor if hit else Qt.CursorShape.ArrowCursor)
                 watched.update()
         elif kind == QEvent.Type.MouseButtonRelease and self.pressed:
             self.pressed = False
@@ -213,21 +214,18 @@ class CountColumns(QObject):
                 return True
         elif kind == QEvent.Type.Leave:
             self.hover = (None, None)
-            watched.unsetCursor()
             watched.update()
         return super().eventFilter(watched, event)
 
 
 def capture_tooltip(slot: CountSlot, key: str) -> str:
-    message = (f"Show the {slot.counts.get(key, 0)} captures of this tomogram." if slot.available
-               else "Capture count unavailable. Open capture history.")
-    if key in slot.failures:
-        message += " Snapshots need recovery."
-    if slot.refreshing:
-        message += " Refreshing; this is the last known count." if slot.available else " Loading capture history."
-    if slot.error:
-        message += " Refresh unavailable. Open All captures and use Refresh."
-    return message
+    """One sentence has no full stop; with more, each has one (Q-DL-1)."""
+    return sentences(
+        *((f"Show the {slot.counts.get(key, 0)} captures of this tomogram",) if slot.available
+          else ("Capture count unavailable", "Open capture history")),
+        "Snapshots need recovery" if key in slot.failures else "",
+        ("Refreshing; this is the last known count" if slot.available else "Loading capture history") if slot.refreshing else "",
+        *(("Refresh unavailable", "Open All captures and use Refresh") if slot.error else ()))
 
 
 def film_tooltip(slot: CountSlot, key: str) -> str:

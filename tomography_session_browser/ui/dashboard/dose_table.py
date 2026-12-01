@@ -2,6 +2,7 @@
 from __future__ import annotations
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtWidgets import QWidget
+from tomography_session_browser.domain.display_names import EMPTY_CELL
 from tomography_session_browser.presentation.dashboard.models import DoseInformationPointModel
 from tomography_session_browser.presentation.dashboard.sections.metrics import dose_information_point_tooltip
 from tomography_session_browser.ui.dashboard.common import format_dose
@@ -45,7 +46,7 @@ class DoseInformationTableModel(QAbstractTableModel):
         if column == 2:
             return format_dose(row.dose_e_per_angstrom2)
         if column == 3:
-            return "n/a" if row.tilt_angle is None else f"{row.tilt_angle:g}"
+            return EMPTY_CELL if row.tilt_angle is None else f"{row.tilt_angle:g}"
         if column == 4:
             if row.acquisition_time is not None:
                 return row.acquisition_time.isoformat(sep=" ", timespec="seconds")

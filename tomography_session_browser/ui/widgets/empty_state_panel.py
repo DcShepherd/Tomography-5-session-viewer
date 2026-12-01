@@ -38,6 +38,7 @@ from tomography_session_browser.ui.theme import (
     TIER_SUPPORTING,
     apply_tier,
 )
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
 
 
 class EmptyStatePanel(QWidget):
@@ -124,10 +125,9 @@ class EmptyStatePanel(QWidget):
         path_layout.addWidget(self.path_label)
         self.copy_button = QToolButton(self.path_row)
         self.copy_button.setObjectName("emptyStateCopy")
-        self.copy_button.setIcon(themed_icon("copy", color=current_palette().text_muted, size=14))
+        self.copy_button.setIcon(themed_icon("copy", color=current_palette().text_muted, size=ICON_STANDARD))
         self.copy_button.setToolTip("Copy the path")
         self.copy_button.setAccessibleName("Copy the path")
-        self.copy_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.copy_feedback = CopyFeedback(self.copy_button)
         self.copy_button.clicked.connect(lambda: self._copy(self.copy_feedback))
         path_layout.addWidget(self.copy_button)
@@ -147,7 +147,6 @@ class EmptyStatePanel(QWidget):
         self.primary_button = QPushButton("", self.card)
         # The one primary recipe, shared with the dialogs (#primaryButton).
         self.primary_button.setObjectName("primaryButton")
-        self.primary_button.setCursor(Qt.CursorShape.PointingHandCursor)
         # Return as well as Space: outside a dialog a push button takes only
         # Space, and this is where an empty project starts (D12).
         self.primary_button.setAutoDefault(True)
@@ -179,7 +178,7 @@ class EmptyStatePanel(QWidget):
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
         if event.type() == QEvent.Type.StyleChange and hasattr(self, "copy_button"):
-            self.copy_button.setIcon(themed_icon("copy", color=current_palette().text_muted, size=14))
+            self.copy_button.setIcon(themed_icon("copy", color=current_palette().text_muted, size=ICON_STANDARD))
         if event.type() in (QEvent.Type.StyleChange, QEvent.Type.FontChange) and hasattr(self, '_secondary_buttons'):
             self._adapt()
 

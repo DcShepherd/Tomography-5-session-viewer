@@ -14,6 +14,7 @@ from tomography_session_browser.domain.tomograms import Tomogram
 from tomography_session_browser.parsers.volume_header import fingerprint
 from tomography_session_browser.presentation.tomogram_capture_history import CapturePage, capture_page
 from tomography_session_browser.presentation.tomogram_capture_marks import CaptureMarks, MarkCluster, capture_marks, cluster_marks
+from tomography_session_browser.presentation.formatting import sentences
 from tomography_session_browser.presentation.tomogram_geometry import normal_axis
 from tomography_session_browser.presentation.tomogram_state import TomogramViewState
 from tomography_session_browser.presentation.tomogram_versions import review_versions
@@ -178,9 +179,9 @@ class PlaneSlider(QSlider):
             self.close_chooser()
         self.marks = marks
         notices = ((self.error,) if self.error else ()) + marks.notices
-        detail = f"{len(marks.captures)} eligible captures. " + " ".join(notices)
+        detail = sentences(f"{len(marks.captures)} eligible captures", *notices)
         self.setToolTip(BASE_HINT + "\n" + detail)
-        self.setAccessibleDescription(detail + " Press F8 for the capture-plane chooser.")
+        self.setAccessibleDescription(sentences(detail, "Press F8 for the capture-plane chooser"))
         self.update()
 
     def clusters(self) -> tuple[MarkCluster, ...]:

@@ -121,7 +121,6 @@ class AtlasTile(CardFrame):
         self.setObjectName("atlasTile")
         self.set_feedback_enabled(True)
         self.setProperty("linked", row.linked_sample is not None)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName(f"Open atlas {row.sample_label}")
         self.setAccessibleDescription(self._spoken())

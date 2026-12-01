@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QByteArray, QEvent, QObject, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import QWidget
 from tomography_session_browser.presentation.tomogram_geometry import focus_fit
+from tomography_session_browser.ui.shell.context_placement import Placement
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,7 +23,6 @@ class FocusSnapshot:
     project_drawer_mode: bool
     context_drawer_mode: bool
     side_sizes: tuple[int, ...]
-    list_sizes: tuple[int, ...]
     visibility: tuple[tuple[QWidget, bool], ...]
 
 
@@ -60,8 +60,8 @@ class TomogramFocus(QObject):
                 self.window.screen().availableGeometry(),
                 self.window.isMaximized(), self.window.minimumSize(), chrome.actions.project.isChecked(), chrome.actions.context.isChecked(),
                 tab.image_button.isChecked(), chrome.project_drawer.is_open, chrome.drawer.is_open,
-                chrome.project_drawer_mode, chrome.drawer_mode,
-                tuple(self.ui.side_column.sizes()), tuple(tab.splitter.sizes()),
+                chrome.project_drawer_mode, chrome.placement is Placement.DRAWER,
+                tuple(self.ui.side_column.sizes()),
                 tuple((widget, not widget.isHidden()) for widget in widgets))
 
     def set_enabled(self, enabled: bool) -> None:
@@ -119,7 +119,7 @@ class TomogramFocus(QObject):
                     chrome.project_drawer.open_drawer(animate=False)
             else:
                 chrome.project_dock.setVisible(saved.project)
-            if chrome.drawer_mode:
+            if chrome.placement is Placement.DRAWER:
                 chrome.open_context_drawer(saved.context_open)
             else:
                 chrome.context_dock.setVisible(saved.context or chrome.image_panel is not None)
@@ -127,7 +127,7 @@ class TomogramFocus(QObject):
             if layout is not None:
                 layout.activate()
             self.ui.side_column.setSizes(saved.side_sizes)
-            tab.splitter.setSizes(saved.list_sizes)
+            self.ui.work_area.apply(None)  # The one list width (D1, Q1).
             tab.stage.restore_dividers()
             tab.canvas.setFocus(Qt.FocusReason.ShortcutFocusReason)
             QTimer.singleShot(0, self.window, self.parts.loading.show_pending_load_result)
@@ -163,13 +163,16 @@ class TomogramFocus(QObject):
         list_width = tab.list_column().width() if tab.list_column().isVisible() else 0
         chrome = (max(0, self.window.width()-tab.stage.width()-list_width),
                   max(0, self.window.height()-tab.stage.height()))
+        # Wide Focus keeps the one list width (D1, Q1): only a drag changes it,
+        # so the fit is for that width, and the resize-end reconcile agrees.
+        work = self.ui.work_area
         fitted = focus_fit(volume, tab.state, available=available, chrome=chrome,
-                           handle=tab.stage.vertical.handleWidth())
+                           handle=tab.stage.vertical.handleWidth(), list_width=work.list_width)
         rect = QRect(0, 0, *fitted.client)
         rect.moveCenter(saved.rect.center() if not saved.maximised else area.center())
         self.clamp_geometry(rect)
         tab.refresh_adaptive()
         if fitted.show_list:
-            tab.splitter.setSizes((max(1, tab.width()-307), 300))
+            work.apply(None)
         tab.stage.apply_dividers(fitted.dividers)
         tab.request_render()

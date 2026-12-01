@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
-from tomography_session_browser.domain.markers import ImageMarker
+from tomography_session_browser.domain.markers import AtlasLodRole, ImageMarker
 from tomography_session_browser.services.batch_label_service import (
     AtlasLabelPlacement,
     atlas_batch_label_placements,
@@ -26,7 +26,7 @@ from tomography_session_browser.services.marker_clustering import (
     NO_CLUSTER_ABOVE_ZOOM,
     ClusterInput,
     MarkerCluster,
-    ScreenTransform,
+    MergeTree,
     cluster_markers,
 )
 
@@ -47,7 +47,7 @@ DASHED_GLYPH_KEYS = frozenset((UNLINKED_FAILED_KEY, UNRESOLVED_LINK_KEY))
 def is_unlinked_failure(marker: ImageMarker) -> bool:
     """A failed tilt series drawn on the Atlas without a batch-position link."""
 
-    return marker.metadata.get("atlas_lod_role") == "unattributed"
+    return marker.metadata.get("atlas_lod_role") == AtlasLodRole.UNATTRIBUTED
 
 
 def atlas_glyph_key(marker: ImageMarker) -> str:
@@ -105,21 +105,22 @@ def atlas_batch_view(
     logical_zoom: float,
     clustering: bool = True,
     labels: bool = True,
-    clusters: Sequence[MarkerCluster] | None = None,
+    tree: MergeTree | None = None,
 ) -> AtlasBatchView:
     """Split batch positions into leaves and clusters and place their numbers.
 
-    ``unattributed`` failed tilt series are always leaves. ``clusters`` lets a
-    caller that caches the clustering pass it in; otherwise it is computed.
+    ``unattributed`` failed tilt series are always leaves. ``tree`` is the
+    batch positions' merge tree, for a caller that keeps it; otherwise it is
+    built here.
     """
 
     scale = max(float(screen_scale), 0.01)
-    if clusters is None:
-        clusters = cluster_markers(
-            atlas_cluster_inputs(batch_markers),
-            transform=ScreenTransform(scale, scale),
-            logical_zoom=logical_zoom if clustering else NO_CLUSTER_ABOVE_ZOOM + 1.0,
-        )
+    clusters = cluster_markers(
+        atlas_cluster_inputs(batch_markers),
+        scale=scale,
+        logical_zoom=logical_zoom if clustering else NO_CLUSTER_ABOVE_ZOOM + 1.0,
+        tree=tree,
+    )
     by_id = {marker.id: marker for marker in batch_markers}
     leaves: list[ImageMarker] = []
     groups: list[tuple[MarkerCluster, tuple[ImageMarker, ...]]] = []

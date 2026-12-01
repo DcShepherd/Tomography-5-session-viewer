@@ -13,6 +13,7 @@ from collections.abc import Callable
 from tomography_session_browser.domain.models import (
     Atlas, BatchPosition, Overview, SearchMap, SearchTile, TiltSeries,
 )
+from tomography_session_browser.domain.project_stack import ProjectStack
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +45,9 @@ def batch_position_preview_path(batch_position: BatchPosition, *, exists: Callab
     return _prefer_matching_mrc(preferred, exists)
 
 
-def tilt_series_preview_path(tilt_series: TiltSeries, *, exists: Callable[[Path], bool] | None = None) -> PreviewSources:
+def tilt_series_preview_path(
+    tilt_series: TiltSeries | ProjectStack, *, exists: Callable[[Path], bool] | None = None,
+) -> PreviewSources:
     return PreviewSources(tilt_series.mrc_path)
 
 

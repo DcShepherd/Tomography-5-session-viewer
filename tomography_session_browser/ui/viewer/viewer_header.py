@@ -4,10 +4,9 @@ from collections.abc import Callable
 import re
 from typing import Any
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QWidget
-from tomography_session_browser.presentation.viewer_items import STATUS_ROW_TYPES, chips_for_item as _chips_for_item
-from tomography_session_browser.services.item_status import display_status_label
+from tomography_session_browser.presentation.navigation_plan import selection_sentences
+from tomography_session_browser.presentation.viewer_items import FactFace, HeaderFact, header_fact_for_item
 from tomography_session_browser.services.navigation import tab_label_for_object
 from tomography_session_browser.ui.icons import themed_icon
 from tomography_session_browser.ui.motion.content_change import ContentTransition
@@ -17,8 +16,8 @@ from tomography_session_browser.ui.theme import TIER_SUPPORTING, apply_tier
 from tomography_session_browser.ui.widgets.elided_label import ElidedLabel, WrappedElidedLabel
 from tomography_session_browser.ui.viewer.exposure_chooser import ExposureChooser
 from tomography_session_browser.ui.viewer.constants import HEADER_TITLE_MIN_PX, IMAGE_HIERARCHY, JUMP_DESCRIPTIONS, JUMP_ICONS, JUMP_STEP_IN, JUMP_STEP_OUT, LINKED_HERE_TEXT, LIST_PRIMARY_ROLE, NAVIGATION_ACTION_NAMES, NAVIGATION_BUTTONS, NAVIGATION_TARGET_TABS
-from tomography_session_browser.ui.viewer.list_rows import is_status_chip, status_chip_tooltip, status_tone
 from typing import TYPE_CHECKING
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
 if TYPE_CHECKING:
     from tomography_session_browser.ui.viewer.list_pane import ViewerListPane
     from tomography_session_browser.ui.viewer.models import ViewerNavigationAction
@@ -29,6 +28,29 @@ if TYPE_CHECKING:
 #: The reason line wraps onto this many lines before eliding.
 REASON_MAX_LINES = 1
 REASON_SEPARATOR = "  ·  "
+_NO_LINK = re.compile(r"No linked (.+) found\.")
+
+
+def _share_cause(reasons: list[list[str]]) -> list[list[str]]:
+    """State "No linked A found." and "No linked B found." once: "No linked A or B found."."""
+
+    kinds = [match[1] for clauses in reasons for clause in clauses if (match := _NO_LINK.fullmatch(clause))]
+    if len(kinds) < 2:
+        return reasons
+    shared = f"No linked {', '.join(kinds[:-1])} or {kinds[-1]} found."
+    merged: list[list[str]] = []
+    for clauses in reasons:
+        kept = []
+        for clause in clauses:
+            if _NO_LINK.fullmatch(clause):
+                if shared:
+                    kept.append(shared)
+                    shared = ""
+            else:
+                kept.append(clause)
+        if kept:
+            merged.append(kept)
+    return merged
 
 
 def jump_direction(value: Any, key: str) -> str | None:
@@ -46,7 +68,7 @@ def jump_direction(value: Any, key: str) -> str | None:
 
 
 class ViewerHeader:
-    """The header of one ViewerTab: the title and chips of ``selection``'s
+    """The header of one ViewerTab: the title and one fact of ``selection``'s
     item, its linked-object jumps and the exposure chooser.
 
     Reads row names from ``pane``.
@@ -72,6 +94,12 @@ class ViewerHeader:
     def create_linked_strip(self, header: QHBoxLayout) -> None:
         self.linked_strip = QWidget(self.view)
         self.linked_strip.setObjectName("viewerLinkedStrip")
+        # Its width never sets the page's minimum: ``fit_header`` folds it from
+        # the buttons' own widths, and a hidden page (never refitted) kept the
+        # unfolded width, holding the list column narrow (as LinkedHeader).
+        policy = self.linked_strip.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self.linked_strip.setSizePolicy(policy)
         self.linked_layout = QHBoxLayout(self.linked_strip)
         self.linked_layout.setContentsMargins(0, 0, 0, 0)
         self.linked_layout.setSpacing(SPACE_XS)
@@ -111,7 +139,7 @@ class ViewerHeader:
             for key, label in NAVIGATION_BUTTONS:
                 button = QPushButton(label, self.linked_strip)
                 button.setObjectName("viewerNavButton")
-                button.setIcon(themed_icon("arrow-right", size=14))
+                button.setIcon(themed_icon("arrow-right", size=ICON_STANDARD))
                 button.setAccessibleName(f"Open linked {label.lower()}")
                 button.setVisible(False)
                 button.clicked.connect(lambda _checked=False, key=key: self.navigation_button_clicked(key))
@@ -122,7 +150,7 @@ class ViewerHeader:
         self.navigation_available: dict[str, bool] = {}
         self.navigation_menu_button = QPushButton("Go to", self.view)
         self.navigation_menu_button.setObjectName("viewerNavButton")
-        self.navigation_menu_button.setIcon(themed_icon("arrow-right", size=14))
+        self.navigation_menu_button.setIcon(themed_icon("arrow-right", size=ICON_STANDARD))
         self.navigation_menu_button.setAccessibleName("Go to a linked item")
         navigation_menu = QMenu(self.navigation_menu_button)
         navigation_menu.setToolTipsVisible(True)
@@ -130,13 +158,6 @@ class ViewerHeader:
         self.navigation_menu_button.setMenu(navigation_menu)
         self.navigation_menu_button.setVisible(False)
         self.arrange_linked_strip(None)
-        # Chips that do not fit are summarised by one "+N" chip.
-        self.overflow_chip = QLabel("", self.view)
-        # A count of folded readouts, so a count badge (harmonisation D3).
-        self.overflow_chip.setObjectName("viewerChipMore")
-        self.overflow_chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.overflow_chip.setVisible(False)
-        header.addWidget(self.overflow_chip)
         # Folded, the jumps are this one button at the end of the title row, and the
         # strip's row is gone (hidden otherwise).
         header.addWidget(self.navigation_menu_button)
@@ -149,42 +170,35 @@ class ViewerHeader:
         self.view.header_title.setObjectName("viewerTitle")
         self.view.header_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         header.addWidget(self.view.header_title, stretch=1)
-        self.view.header_chips: list[QLabel] = []
+        # The one fact (R10), kept for the tab's lifetime: a selection sets its
+        # text. There is no status here; the list row says it (list column D1).
+        fact = ElidedLabel("", parent=self.view, prefer_full_width=True)
+        fact.setObjectName("viewerChip")
+        fact.setProperty("face", FactFace.READOUT.value)
+        fact.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        fact.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        fact.setVisible(False)
+        header.addWidget(fact)
+        self.view.header_fact = fact
 
         return header
 
-    def set_header_chips(self, values: list[str]) -> None:
-        layout = getattr(self, "header_layout", None)
-        if layout is None:
-            return
-        for chip in self.view.header_chips:
-            for index in range(layout.count()):
-                item = layout.itemAt(index)
-                if item is not None and item.widget() is chip:
-                    layout.takeAt(index)
-                    break
-            chip.deleteLater()
-        self.view.header_chips = []
-        previous_was_readout = False
-        for index, value in enumerate(values):
-            chip = QLabel(value, self.view)
-            is_status = is_status_chip(value)
-            chip.setObjectName("viewerChipStatus" if is_status else "viewerChip")
-            # Readouts are unboxed text; a thin rule separates consecutive
-            # ones (harmonisation B2). The text itself is unchanged.
-            chip.setProperty("separated", previous_was_readout and not is_status)
-            previous_was_readout = not is_status
-            if is_status:
-                # The status chip used to be painted with the accent colour
-                # whatever the status was, so a failed tilt series showed a
-                # calm sage chip in the header while the list row beside it
-                # showed a red one. It takes the list-row badge's tone, which
-                # the stylesheet colours, so it follows a theme switch.
-                chip.setProperty("tone", status_tone(value))
-            chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            chip.setToolTip(status_chip_tooltip(value) if is_status else value)
-            layout.insertWidget(1 + index, chip)
-            self.view.header_chips.append(chip)
+    def set_header_fact(self, fact: HeaderFact | None) -> None:
+        """Show at most one fact after the title (D9 V2.1, rule R10).
+
+        The fact is never folded: at a narrow width it elides (``fit_header``).
+        """
+
+        label = self.view.header_fact
+        if fact is not None:
+            if label.text_full() != fact.text:
+                label.setText(fact.text)
+            if label.property("face") != fact.face.value:
+                label.setProperty("face", fact.face.value)
+                style = label.style()
+                style.unpolish(label)
+                style.polish(label)
+        label.setVisible(fact is not None)
         self.fit_header()
 
     def header_available_width(self) -> int | None:
@@ -211,10 +225,9 @@ class ViewerHeader:
            hold the buttons they fold into one "Go to · n of m" menu, which moves
            to the end of the title row and takes the strip's row with it (D24),
            and the menu's items keep each action's enabled state and reason;
-        2. on the title row, trailing chips fold into a "+N" chip listing them
-           (the first chip, the status, always stays), making room for that
-           button first; the title keeps a readable floor and is the last thing
-           to give way.
+        2. on the title row, the one fact elides, making room for that button
+           first; the title keeps a readable floor and is the last thing to
+           give way.
         """
 
         if not hasattr(self, "navigation_menu_button"):
@@ -222,9 +235,8 @@ class ViewerHeader:
         compact = self.view.height() < COMPACT_VIEWER_HEIGHT_PX
         layout = self.view.layout()
         # Controls carry their own padding; short pages need no extra row gaps.
+        # The page inset is the work area's rule (Q5, ``set_page_inset``).
         layout.setSpacing(0 if compact else SPACE_S)
-        inset = SPACE_XS if compact else SPACE_S
-        layout.setContentsMargins(inset, inset, inset, inset)
         self.linked_reason.setFixedHeight(self.linked_reason.heightForWidth(self.linked_reason.width()))
         self.exposure_chooser.set_compact(compact)
         available_keys = [key for key in self.navigation_buttons if self.navigation_available.get(key)]
@@ -235,7 +247,7 @@ class ViewerHeader:
         self.navigation_menu_button.setToolTip(f"Go to a linked item: {labels}")
         self.navigation_menu_button.setAccessibleDescription(f"{usable} of {len(available_keys)} available. Linked items: {labels}")
         collapse = False
-        hidden = 0
+        fact_room: int | None = None
         width = self.header_available_width()
         if width is not None:
             button_widths = [self.navigation_buttons[key].sizeHint().width() for key in available_keys]
@@ -259,36 +271,20 @@ class ViewerHeader:
                 self.view.header_title.fontMetrics().horizontalAdvance(title_text) + 8,
                 HEADER_TITLE_MIN_PX,
             )
-            chip_widths = [chip.sizeHint().width() for chip in self.view.header_chips]
-            overflow_width = QFontMetrics(self.overflow_chip.font()).horizontalAdvance("+9") + 24
+            fact = self.view.header_fact
+            fact_shown = not fact.isHidden()
             menu_width = self.navigation_menu_button.sizeHint().width() if collapse else 0
-
-            def needed(shown_chips: int) -> int:
-                chips = chip_widths[:shown_chips]
-                extra = overflow_width if shown_chips < len(chip_widths) else 0
-                items = 1 + len(chips) + (1 if extra else 0) + (1 if menu_width else 0)
-                return title_width + sum(chips) + extra + menu_width + spacing * max(0, items - 1)
-
-            while hidden < len(chip_widths) - 1 and needed(len(chip_widths) - hidden) > width:
-                hidden += 1
+            items = 1 + (1 if fact_shown else 0) + (1 if menu_width else 0)
+            others = title_width + menu_width + spacing * max(0, items - 1)
+            if fact_shown:
+                fact_room = max(fact.minimumWidth(), width - others)
 
         for key, button in self.navigation_buttons.items():
             button.setVisible(bool(self.navigation_available.get(key)) and not collapse)
         self.navigation_menu_button.setVisible(collapse)
         self.linked_strip.setVisible(bool(available_keys) and not collapse)
         self.sync_linked_separators(collapse)
-        shown = len(self.view.header_chips) - hidden
-        for index, chip in enumerate(self.view.header_chips):
-            chip.setVisible(index < shown)
-        folded = [chip.text() for chip in self.view.header_chips[shown:]]
-        if folded:
-            self.overflow_chip.setText(f"+{len(folded)}")
-            self.overflow_chip.setToolTip("\n".join(folded))
-            self.overflow_chip.setAccessibleName(f"{len(folded)} more: {', '.join(folded)}")
-            # Keep "+N" directly after the last visible chip, and Go to after that.
-            self.header_layout.removeWidget(self.overflow_chip)
-            self.header_layout.insertWidget(1 + len(self.view.header_chips), self.overflow_chip)
-        self.overflow_chip.setVisible(bool(folded))
+        self.view.header_fact.setMaximumWidth(fact_room if fact_room is not None else 16777215)
 
     def populate_navigation_menu(self) -> None:
         menu = self.navigation_menu_button.menu()
@@ -309,18 +305,7 @@ class ViewerHeader:
 
     def update_header(self, value: Any) -> None:
         self.set_header_title(self.header_title_for(value))
-        chips = _chips_for_item(value)
-        # The row's own status word and its summary, for every type that has
-        # them: the header says what the row says, in the same words. A batch
-        # position's chip used to be its raw parser status ("Acquired") while
-        # its row said "Failed".
-        if isinstance(value, STATUS_ROW_TYPES) and self.pane.item_status_for is not None:
-            row = self.pane.item_status_for(value)
-            if row.summary:
-                chips.insert(0, row.summary)
-            if row.status:
-                chips.insert(0, display_status_label(row.status))
-        self.set_header_chips(chips)
+        self.set_header_fact(header_fact_for_item(value))
         self.update_navigation_actions(value)
 
     def header_title_for(self, value: Any) -> str:
@@ -361,7 +346,7 @@ class ViewerHeader:
             icon_name = JUMP_ICONS.get(direction, "arrow-right")
             if self.navigation_icon_names.get(key) != icon_name:
                 self.navigation_icon_names[key] = icon_name
-                button.setIcon(themed_icon(icon_name, size=14))
+                button.setIcon(themed_icon(icon_name, size=ICON_STANDARD))
             # The visible face stays terse — these sit in a dense strip. The
             # verb-plus-destination phrasing goes where it has room, and where
             # a screen reader will actually reach it. A disabled action states
@@ -387,32 +372,29 @@ class ViewerHeader:
     def show_unavailable_reasons(self, actions: list[Any]) -> None:
         """One line under the strip giving each distinct reason a jump is inert.
 
-        Several disabled jumps commonly share one cause, so each reason is
-        stated once. The buttons' own accessible descriptions carry the same
-        words; the tooltip repeats them as a list.
+        The jumps that wait for the same selection share one sentence that
+        names them (``selection_sentences``, D9 V1.2). Other reasons follow
+        "Unavailable:", each stated once; "No linked X found." for several
+        jumps is one sentence naming them all. The buttons' own accessible
+        descriptions carry the tooltips; the line's tooltip lists them.
         """
 
         seen: set[str] = set()
-
-        def distinct_reasons(selection_required: bool) -> list[str]:
-            reasons = []
-            for action in actions:
-                if action.enabled or action.selection_required != selection_required:
-                    continue
-                fresh = []
-                for clause in re.split(r"(?<=[.!?])\s+", action.tooltip.strip()):
-                    if clause and clause not in seen:
-                        seen.add(clause)
-                        fresh.append(clause)
-                if fresh:
-                    reasons.append(" ".join(fresh))
-            return reasons
-
-        hints = distinct_reasons(True)
-        reasons = distinct_reasons(False)
-        parts = hints
-        if reasons:
-            parts.append(f"Unavailable: {REASON_SEPARATOR.join(reasons)}")
+        reasons: list[list[str]] = []
+        for action in actions:
+            if action.enabled or action.selection_required:
+                continue
+            fresh = []
+            for clause in re.split(r"(?<=[.!?])\s+", action.tooltip.strip()):
+                if clause and clause not in seen:
+                    seen.add(clause)
+                    fresh.append(clause)
+            if fresh:
+                reasons.append(fresh)
+        lines = [" ".join(clauses) for clauses in _share_cause(reasons)]
+        parts = list(selection_sentences(actions))
+        if lines:
+            parts.append(f"Unavailable: {REASON_SEPARATOR.join(lines)}")
         label = self.linked_reason
         text = REASON_SEPARATOR.join(parts)
         if label.text_full() != text:

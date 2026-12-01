@@ -12,14 +12,13 @@ QFrame#tomogramRateGroup QPushButton#tomogramRate {{
     background: transparent;
     border: 1px solid transparent;
 }}
-/* QSS sizes replace sizes set in code: the generic 28 px button height made
-   the film 30 px tall in a 24 px cell, 3 px below the rate text. Both cells
-   are 24 px: 22 px of content inside a 1 px border. */
+/* QSS sizes replace sizes set in code. Both cells are 28 px, the toolbar
+   cell: 26 px of content inside a 1 px border. */
 QFrame#tomogramRateGroup QPushButton {{
     padding-top: 0;
     padding-bottom: 0;
-    min-height: 22px;
-    max-height: 22px;
+    min-height: {control_inner}px;
+    max-height: {control_inner}px;
 }}
 QPushButton#tomogramFilm {{
     background: transparent;
@@ -32,10 +31,6 @@ QPushButton#tomogramFilm {{
 QFrame#tomogramRateGroup QPushButton#tomogramRate:hover,
 QPushButton#tomogramFilm:hover {{
     background: {canvas_surface_alt};
-}}
-QFrame#tomogramRateGroup QPushButton#tomogramRate:focus,
-QPushButton#tomogramFilm:focus {{
-    border-color: {canvas_accent};
 }}
 
 /* Room for the whole timeline handle (see the Image settings sliders). */
@@ -76,9 +71,6 @@ QAbstractButton#movieSectionLine {{
 }}
 QAbstractButton#movieSectionLine:hover {{
     background: {surface_hi};
-}}
-QAbstractButton#movieSectionLine:focus {{
-    border-color: {accent};
 }}
 QLabel#movieSectionText {{
     color: {text_strong};
@@ -122,11 +114,6 @@ QWidget#movieSettings QComboBox QLineEdit {{
     padding: 0;
     background: transparent;
 }}
-QWidget#movieSettings QAbstractSpinBox:focus,
-QWidget#movieSettings QLineEdit:focus,
-QWidget#movieSettings QComboBox:focus {{
-    border-color: {accent};
-}}
 QWidget#movieSettings QAbstractSpinBox:disabled,
 QWidget#movieSettings QLineEdit:disabled {{
     background: transparent;
@@ -135,7 +122,7 @@ QWidget#movieSettings QLineEdit:disabled {{
 }}
 /* Board 3's segments: as wide as their text, the height of a field. */
 QWidget#movieSettings QToolButton#segmentButton {{
-    padding: 0 6px;
+    padding: 0 4px;
 }}
 /* Outlined buttons: First, Middle, Last (icons), Change and Swap; Hold here has the accent outline. */
 QPushButton#movieStepButton,
@@ -147,11 +134,7 @@ QToolButton#movieSwap {{
     border-radius: {radius_control}px;
     color: {text};
     padding: 0 10px;
-    min-height: 24px;
-}}
-/* The settings' Change button is as tall as a field; the timeline's buttons are 2 px lower. */
-QPushButton#movieOutlineButton {{
-    min-height: 26px;
+    min-height: {control_inner}px;  /* 28 px, as the settings' fields */
 }}
 QToolButton#movieSwap {{
     padding: 0;
@@ -159,7 +142,7 @@ QToolButton#movieSwap {{
 /* First, Middle and Last are square icon buttons. */
 QPushButton#movieStepButton {{
     padding: 0;
-    min-width: 28px;
+    min-width: {control_inner}px;
     max-width: 28px;
 }}
 QPushButton#movieHoldHere {{
@@ -171,12 +154,6 @@ QPushButton#movieOutlineButton:hover,
 QPushButton#movieHoldHere:hover,
 QToolButton#movieSwap:hover {{
     background: {surface_hi};
-}}
-QPushButton#movieStepButton:focus,
-QPushButton#movieOutlineButton:focus,
-QPushButton#movieHoldHere:focus,
-QToolButton#movieSwap:focus {{
-    border-color: {accent};
 }}
 QPushButton#movieStepButton:disabled,
 QPushButton#movieOutlineButton:disabled,
@@ -202,9 +179,6 @@ QToolButton#movieShowChip:checked {{
     border-color: {accent_line};
     color: {text_strong};
 }}
-QToolButton#movieShowChip:focus {{
-    border-color: {accent};
-}}
 QToolButton#movieShowChip:disabled {{
     background: transparent;
     border-color: {border};
@@ -226,7 +200,7 @@ QToolButton#movieChipRemove,
 QToolButton#movieQuickRates {{
     background: transparent;
     border: 1px solid transparent;
-    border-radius: {radius_control}px;
+    border-radius: {radius_badge}px;
     color: {text_muted};
     padding: 0 4px;
 }}
@@ -234,10 +208,6 @@ QToolButton#movieChipRemove:hover,
 QToolButton#movieQuickRates:hover {{
     color: {text_strong};
     border-color: {border_strong};
-}}
-QToolButton#movieChipRemove:focus,
-QToolButton#movieQuickRates:focus {{
-    border-color: {accent};
 }}
 QToolButton#movieQuickRates::menu-indicator {{
     image: none;

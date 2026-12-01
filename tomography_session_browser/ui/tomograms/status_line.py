@@ -6,6 +6,8 @@ from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QResizeEven
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QMenu, QPushButton, QSizePolicy, QToolButton, QWidget
 from tomography_session_browser.ui.widgets.elided_label import ElidedLabel
 from typing import TYPE_CHECKING
+from tomography_session_browser.ui.icons import icon_size, set_themed_icon
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
 if TYPE_CHECKING:
     from tomography_session_browser.ui.tomograms.captures import CaptureJob
 
@@ -52,6 +54,8 @@ class MessageCell(QWidget):
 
 class StatusLine(QWidget):
     ACTIONS_CAPTION = "Status actions"
+    #: The caption when "Status actions" does not fit.
+    COMPACT_CAPTION = "More"
 
     def __init__(self, tab):
         super().__init__(tab)
@@ -69,9 +73,14 @@ class StatusLine(QWidget):
         self.actions: dict[QAbstractButton, bool] = {}
         self.resume = QPushButton("Resume saved view", self)
         self.resume.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        self.keep = QPushButton("×", self)
+        # A worded choice beside Resume, not a bare "×" that read as closing
+        # the message (D9 V3.2, J8a).
+        self.keep = QPushButton("Keep current", self)
+        self.keep.setObjectName("secondaryAction")
+        self.keep.setFlat(True)
         self.keep.setAccessibleName("Keep current view")
-        self.keep.setFixedWidth(28)
+        self.keep.setToolTip("Keep the current view and do not resume the saved one")
+        self.keep.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.recovery = QPushButton(self)
         self.recovery.setObjectName("secondaryAction")
         self.recovery.setFlat(True)
@@ -84,6 +93,12 @@ class StatusLine(QWidget):
         self.more.setAccessibleName(self.ACTIONS_CAPTION)
         self.more.setToolTip("Show status actions")
         self.more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        # The chevron follows the caption (polish batch 5, P-2).
+        self.more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.more.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.more.setProperty("menuIndicator", "none")
+        set_themed_icon(self.more, "chevron-down")
+        self.more.setIconSize(icon_size(ICON_STANDARD))
         self.menu = QMenu(self.more)
         self.more.setMenu(self.menu)
         self.menu.aboutToShow.connect(self.populate_actions)
@@ -127,7 +142,7 @@ class StatusLine(QWidget):
             caption_width = (self.more.sizeHint().width() + metrics.horizontalAdvance(self.ACTIONS_CAPTION)
                              - metrics.horizontalAdvance(self.more.text()))
             budget = self.width() - self.cell.minimumWidth() - self.layout().spacing()
-            self.more.setText(self.ACTIONS_CAPTION if budget >= caption_width else "⋯")
+            self.more.setText(self.ACTIONS_CAPTION if budget >= caption_width else self.COMPACT_CAPTION)
         focus_lost = any(button.hasFocus() and (overflow or button not in shown) for button in self.actions)
         more_focused = self.more.hasFocus()
         self.more.setVisible(overflow)

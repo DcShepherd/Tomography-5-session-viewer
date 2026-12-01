@@ -28,7 +28,7 @@ from tomography_session_browser.services.volume.scale_bar import ScaleBarStyle
 ACTIVE, ORTHO = "Active pane", "Ortho"
 CURRENT_VIEW, FULL_PLANES = "Current view", "Full planes"
 FRAMINGS = (CURRENT_VIEW, FULL_PLANES)
-ORTHO_REASON = "Switch the viewer to Ortho (O) to export three planes."
+ORTHO_REASON = "Switch the viewer to Ortho (O) to export three planes"
 NO_PIXEL_SIZE = "No scale bar: the file has no pixel size. Set the spacing in Image settings, Calibration, to add one."
 NO_FFMPEG = "Not available: FFmpeg is not installed"
 FFMPEG_NOTE = ("MP4 export is not available. No FFmpeg with the H.264 encoder (libx264) was found. "
@@ -363,6 +363,8 @@ class SectionLine:
     problem: str = ""
     #: ERROR or WARNING when there is a problem.
     kind: str = ""
+    #: A problem in full, said once under the line (polish batch 7, H1): the scale bar that does not fit.
+    detail: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -380,6 +382,13 @@ class MovieAssessment:
 
     @property
     def errors(self) -> tuple[str, ...]:
+        """Every error: the notes' and a section line's detail. Export stays off while there is one."""
+        return self.preview_errors + tuple(line.detail for line in self.lines if line.detail and line.kind == ERROR)
+
+    @property
+    def preview_errors(self) -> tuple[str, ...]:
+        """The errors that leave no frame to preview. A scale bar that does not fit is not one:
+        the preview draws the frame without it, and the Picture line says why."""
         return tuple(text for kind, text in self.notes if kind == ERROR)
 
 
@@ -420,7 +429,8 @@ def timing_line(settings: MovieSettings, timeline: MovieTimeline | None) -> Sect
     return SectionLine(text, "1 hold not used" if unused == 1 else f"{unused} holds not used", WARNING)
 
 
-def picture_line(view: FrozenView, settings: MovieSettings, geometry: FrameGeometry | None, problem: str) -> SectionLine:
+def picture_line(view: FrozenView, settings: MovieSettings, geometry: FrameGeometry | None, problem: str,
+                 detail: str = "") -> SectionLine:
     size = f"{settings.size} {size_parts(geometry)[0]}" if geometry is not None else settings.size
     shown = [label for label, on in (("scale bar", settings.scale_bar and view.calibrated), ("plane names", settings.names),
                                      ("plane numbers", settings.numbers),
@@ -432,7 +442,7 @@ def picture_line(view: FrozenView, settings: MovieSettings, geometry: FrameGeome
     if settings.framing == FULL_PLANES:
         parts.append("full planes")
     parts.append(", ".join(shown) if shown else "no labels")
-    return SectionLine(" · ".join(parts), problem, ERROR if problem else "")
+    return SectionLine(" · ".join(parts), problem, ERROR if problem or detail else "", detail)
 
 
 def file_line(settings: MovieSettings, name: str, movie_available: bool) -> SectionLine:
@@ -450,7 +460,7 @@ def assess(view: FrozenView, settings: MovieSettings, *, movie_available: bool =
     """Everything the dialog shows about the movie, from one set of settings."""
     timing = settings.timeline
     notes: list[tuple[str, str]] = []
-    picture_problem = ""
+    picture_problem = picture_detail = ""
     timeline = geometry = None
     try:
         timeline = build_timeline(timing, view.planes(settings.sweep))
@@ -467,8 +477,8 @@ def assess(view: FrozenView, settings: MovieSettings, *, movie_available: bool =
         style = view.pane(view.axis).recipe.scale_bar
         for pane in movie_panes(view, settings, geometry):
             if pane.scale_bar and bar_notice(view.volume, pane, style, geometry.ratio):
-                notes.append((ERROR, bar_message(pane)))
-                picture_problem = "Scale bar does not fit"
+                # Said once, under the Picture line (polish batch 7, H1); not a note, not a pill.
+                picture_detail = picture_detail or bar_message(pane)
     movie = settings.save != FRAMES_ONLY
     if movie and not movie_available:
         notes.append((ERROR, FFMPEG_NOTE))
@@ -500,10 +510,11 @@ def assess(view: FrozenView, settings: MovieSettings, *, movie_available: bool =
         path_text = f"Saves the folder {name}{os.sep} with the MP4, frames{os.sep} ({count} PNG files) and manifest.json"
     elif settings.save == FRAMES_ONLY:
         path_text = f"Saves the folder {name}{os.sep} with frames{os.sep} ({count} PNG files) and manifest.json"
-    errors = [text for kind, text in notes if kind == ERROR]
+    errors = [text for kind, text in notes if kind == ERROR] + ([picture_detail] if picture_detail else [])
     blocked = errors[0] if errors else ("Select a folder for the movie." if not settings.folder else "")
     lines = (planes_line(settings, timeline), timing_line(settings, timeline),
-             picture_line(view, settings, geometry, picture_problem), file_line(settings, name, movie_available))
+             picture_line(view, settings, geometry, picture_problem, picture_detail),
+             file_line(settings, name, movie_available))
     return MovieAssessment(timeline, geometry, lines, tuple(notes), blocked, size_text, estimate, name, path_text)
 
 
@@ -536,3 +547,9 @@ def rate_hint(view: FrozenView, fps: int) -> str:
 def preview_request(view: FrozenView, settings: MovieSettings, job: int) -> MovieRequest:
     """The dialog's frame preview and its clip use the export's own request, with a placeholder folder."""
     return build_request(view, replace(settings, folder=settings.folder or str(Path.home())), job, ())
+
+
+def preview_settings(plan: MovieAssessment, settings: MovieSettings) -> MovieSettings:
+    """The settings the frame preview draws: without a scale bar that does not fit, which the Picture line explains."""
+    picture = plan.lines[SECTIONS.index("Picture")]
+    return replace(settings, scale_bar=False) if picture.detail else settings

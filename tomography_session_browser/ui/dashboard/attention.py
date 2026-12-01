@@ -39,6 +39,11 @@ if TYPE_CHECKING:
 TWO_COLUMN_MIN_PX = 760
 
 
+def _parser_message_count(count: int) -> str:
+    """Return the count with "parser message" in the correct number."""
+    return f"{count:,} parser message" + ("s" if count != 1 else "")
+
+
 def attention_anchor(dashboard: SessionDashboard, card: QWidget,
                      attention: NeedsAttentionModel) -> QWidget | None:
     """The same route to attention on collection and sample summaries."""
@@ -66,7 +71,7 @@ def attention_anchor(dashboard: SessionDashboard, card: QWidget,
     detail.setObjectName("attentionDetail")
     detail.setAccessibleName(text)
     detail.setMaximumWidth(360)
-    detail.setToolTip("Count of outcome and finding rows; affected-object counts may overlap.")
+    detail.setToolTip("Count of outcome and finding rows; affected-object counts may overlap")
     apply_tier(detail, TIER_SUPPORTING)
     layout.addWidget(detail, 1)
     return wrap
@@ -120,7 +125,7 @@ def build_needs_attention(dashboard: SessionDashboard, attention: NeedsAttention
             evidence_heading.setText(f"Parser messages — {finding.label}")
             evidence_heading.show()
             evidence.setAccessibleName(f"Parser messages: {finding.label}")
-            evidence.setPlainText(f"{finding.label} · {len(finding.items):,} parser messages\n\n" + "\n\n".join(finding.items))
+            evidence.setPlainText(f"{finding.label} · {_parser_message_count(len(finding.items))}\n\n" + "\n\n".join(finding.items))
             evidence.show()
             dashboard.reveal_section(evidence_heading, focus=evidence)
 
@@ -350,7 +355,7 @@ def _finding_row(dashboard: SessionDashboard, finding: FindingRowModel,
     view = wrap.evidence_button
     view.setText("Parser messages")
     view.setCheckable(True)
-    view.setToolTip(f"Show {len(finding.items):,} parser messages in the pane below")
+    view.setToolTip(f"Show {_parser_message_count(len(finding.items))} in the pane below")
     view.setAccessibleName(f"Parser messages: {finding.label}")
 
     view.clicked.connect(lambda _checked=False: show_evidence(finding))

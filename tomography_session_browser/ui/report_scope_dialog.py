@@ -14,7 +14,7 @@ from typing import Any, Iterable, Sequence
 
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
                                QPushButton, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from tomography_session_browser.domain.display_names import count_phrase
@@ -42,7 +42,7 @@ from tomography_session_browser.ui.report_preview_pane import ReportPreviewPane
 from tomography_session_browser.ui.report_scope_tree import ReportScopeTree
 from tomography_session_browser.ui.report_tomogram_options import TomogramOptions
 from tomography_session_browser.presentation.scopes import LinkedSampleGroup
-from tomography_session_browser.presentation.design_tokens import SPACE_L, SPACE_M, SPACE_S
+from tomography_session_browser.presentation.design_tokens import SPACE_L, SPACE_M, SPACE_S, SPACE_XL, TARGET_MIN
 from tomography_session_browser.ui.dashboard.layout import FlowLayout
 from tomography_session_browser.ui.theme import current_palette
 from tomography_session_browser.ui.widgets.elided_label import ElidedLabel
@@ -61,7 +61,7 @@ REPORT_TYPE_ROLE = int(Qt.ItemDataRole.UserRole) + 5
 #: Plain Type words for the badge codes (Q7); the tooltips keep the badge meanings.
 TYPE_WORDS = {"LS": "Linked group", "AT": "Atlas", "DC": "Collection", "!": "Unresolved"}
 NOT_USED = "Not used"
-NOT_USED_TIP = "Not used: the report does not include linked tomograms."
+NOT_USED_TIP = "Not used: the report does not include linked tomograms"
 FOLDER_TIP = "Ticks select the tomograms that the report shows. Ticks do not change links."
 NO_SESSIONS = "No sessions are loaded. Load a session to make a report."
 #: The dialog's width on a screen with room for it (board 2b); the tree takes three fifths.
@@ -70,16 +70,6 @@ DIALOG_WIDTH = 940
 TREE_MIN_HEIGHT = 140
 #: The opening height stops at this part of the available screen height.
 SCREEN_SHARE = 0.8
-
-
-def _repolish(widget: QWidget) -> None:
-    """Re-run the style engine so a late ``setObjectName`` takes effect."""
-
-    style = widget.style()
-    if style is not None:
-        style.unpolish(widget)
-        style.polish(widget)
-    widget.update()
 
 
 def _describe_current_scope(value: Any | None) -> str:
@@ -154,8 +144,13 @@ class ReportScopeDialog(QDialog):
         self.resize(min(DIALOG_WIDTH, available.width() - 48), min(600, available.height() - 80))
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE_L, SPACE_L, SPACE_L, SPACE_L)
+        layout.setContentsMargins(SPACE_XL, SPACE_XL, SPACE_XL, SPACE_XL)  # one dialog padding (polish batch 7)
         layout.setSpacing(SPACE_M)
+        # The dialog states its action (polish batch 7, H9), as the message sheet's title does.
+        self.heading = QLabel("Generate report", self)
+        self.heading.setObjectName("messageSheetTitle")
+        self.heading.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.heading)
         # One grid, so the two panels share their top line and their height.
         panels = QGridLayout()
         panels.setHorizontalSpacing(SPACE_L)
@@ -188,17 +183,17 @@ class ReportScopeDialog(QDialog):
         self.select_current_button = QPushButton("Current scope", self)
         self.select_current_button.setEnabled(current_scope is not None)
         if not scope_name:
-            current_tip = "Not available: no scope is open."
+            current_tip = "Not available: no scope is open"
         elif linked_preset:
-            current_tip = f"Ticks the collections of {scope_name}, the scope that you examine."
+            current_tip = f"Ticks the collections of {scope_name}, the scope that you examine"
         else:
-            current_tip = f"Ticks {scope_name}, the scope that you examine."
+            current_tip = f"Ticks {scope_name}, the scope that you examine"
         self.select_current_button.setToolTip(current_tip)
         self.select_current_button.setAccessibleDescription(current_tip)
         self.select_all_button = QPushButton("Select all", self)
-        self.select_all_button.setToolTip("Ticks all rows.")
+        self.select_all_button.setToolTip("Ticks all rows")
         self.clear_button = QPushButton("Clear", self)
-        self.clear_button.setToolTip("Removes all ticks.")
+        self.clear_button.setToolTip("Removes all ticks")
         content_header = QHBoxLayout()
         content_header.setSpacing(SPACE_S)
         content_header.addWidget(_caption("Report content", self))
@@ -232,10 +227,11 @@ class ReportScopeDialog(QDialog):
         options.addWidget(_caption("Include", include))
         # The AT row's tick is the only atlas control (plan B5, Q6 A).
         self.include_exposure_thumbnails = QCheckBox("Exposure thumbnails", include)
+        self.include_exposure_thumbnails.setMinimumHeight(TARGET_MIN)  # an 18 px row was too small (polish batch 6)
         self.include_exposure_thumbnails.setChecked(include_exposure_thumbnails)
         exposure_help_text = (
             "Adds one image for each tilt series after its tilt-series table, four on a page: the image nearest 0°, "
-            "or nearest the pretilt for a lamella, from its Thumbnails stack, with its time and camera dose."
+            "or nearest the pretilt for a lamella, from its Thumbnails stack, with its time and camera dose"
         )
         self.include_exposure_thumbnails.setToolTip(exposure_help_text)
         self.include_exposure_thumbnails.setAccessibleDescription(exposure_help_text)
@@ -249,20 +245,23 @@ class ReportScopeDialog(QDialog):
         # Centred on the buttons' line (owner note 1 on Q7); Qt centres the fixed-height buttons already.
         footer.addWidget(include, 1, Qt.AlignmentFlag.AlignVCenter)
 
-        self.buttons = QDialogButtonBox(self)
-        self.generate_button = self.buttons.addButton("Generate report", QDialogButtonBox.ButtonRole.AcceptRole)
-        self.cancel_button = self.buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
-        # The confirming action sat at the same visual weight as Cancel and
-        # the secondary selection buttons. Qt has already polished the button
-        # by the time ``addButton`` returns, so the new object name needs an
-        # explicit re-polish to pick up the #primaryButton rules.
+        # "Generate report" then Cancel, at the bottom right on every platform (owner, 1 December 2026:
+        # at the left it would sit above the Exposure thumbnails box). A button box orders by platform.
+        self.buttons = QWidget(self)
+        button_row = QHBoxLayout(self.buttons)
+        button_row.setContentsMargins(0, 0, 0, 0)
+        button_row.setSpacing(SPACE_S)
+        self.generate_button = QPushButton("Generate report", self.buttons)
         self.generate_button.setObjectName("primaryButton")
-        _repolish(self.generate_button)
         self.generate_button.setDefault(True)
         self.generate_button.setAutoDefault(True)
         self.generate_button.setEnabled(False)
-        self.buttons.accepted.connect(self.accept)
-        self.buttons.rejected.connect(self.reject)
+        self.generate_button.clicked.connect(self.accept)
+        self.cancel_button = QPushButton("Cancel", self.buttons)
+        self.cancel_button.setAutoDefault(False)
+        self.cancel_button.clicked.connect(self.reject)
+        button_row.addWidget(self.generate_button)
+        button_row.addWidget(self.cancel_button)
         footer.addWidget(self.buttons)
         layout.addLayout(footer)
 
@@ -276,7 +275,7 @@ class ReportScopeDialog(QDialog):
         if current_scope is not None and not self._items_for_scope(current_scope):
             # Nothing in the tree stands for it, so the button would do nothing.
             self.select_current_button.setEnabled(False)
-            reason = f"Not available: {scope_name or 'the current scope'} has no entry in this list."
+            reason = f"Not available: {scope_name or 'the current scope'} has no entry in this list"
             self.select_current_button.setToolTip(reason)
             self.select_current_button.setAccessibleDescription(reason)
         if current_scope is not None or not self._session_items:
@@ -400,6 +399,9 @@ class ReportScopeDialog(QDialog):
         if not self._height_fitted:
             self._height_fitted = True
             self._fit_height()
+            # First focus on the main action (polish batch 7, H9); the tree while nothing is ticked.
+            (self.generate_button if self.generate_button.isEnabled() else self.tree).setFocus(
+                Qt.FocusReason.OtherFocusReason)
         self._fit_to_screen()
         current = self.tree.currentItem()
         if current is not None:

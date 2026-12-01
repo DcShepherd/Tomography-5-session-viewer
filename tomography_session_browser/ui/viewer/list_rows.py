@@ -5,14 +5,15 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 from tomography_session_browser.domain.display_names import count_phrase
-from tomography_session_browser.ui.list_decorations import paint_selection_marker
+from tomography_session_browser.ui.list_decorations import is_current_row, paint_row_card, paint_row_focus_ring, paint_row_line
+from tomography_session_browser.ui.widgets.focus_ring import keyboard_focus_shown, ring_colour
 from tomography_session_browser.ui.motion import ItemHoverAnimator, blend
 from tomography_session_browser.ui.motion.selection import SelectionGlide
 from tomography_session_browser.services.atlas_marker_style import LEAF_STATUS_WIDTH_DP
 from tomography_session_browser.ui.theme import current_palette
-from tomography_session_browser.presentation.design_tokens import NORMAL_STATUS_GLYPHS, RADIUS_CONTROL, SPACE_M, SPACE_S, SPACE_XS, STATUS_TONE_COLOURS, STATUS_TONE_FILL_ALPHA, TYPE_BODY, TYPE_CAPTION
-from tomography_session_browser.ui.viewer.group_rows import group_row_size, paint_group_row
-from tomography_session_browser.ui.viewer.constants import VIEWER_ENTRY_ROLE, LIST_PRIMARY_ROLE, LIST_ROW_HEIGHT_PX, LIST_ROW_SINGLE_HEIGHT_PX, LIST_ROW_NAME_HEIGHT_PX, LIST_ROW_SUMMARY_HEIGHT_PX, LIST_STATUS_ROLE, LIST_SUMMARY_ROLE, SHARED_NAME_PREFIX_PROPERTY
+from tomography_session_browser.presentation.design_tokens import NORMAL_STATUS_GLYPHS, SPACE_M, SPACE_S, SPACE_XS, STATUS_TONE_COLOURS, STATUS_TONE_FILL_ALPHA, TYPE_BODY, TYPE_CAPTION
+from tomography_session_browser.ui.viewer.group_rows import group_row_size, object_row_height, paint_group_row
+from tomography_session_browser.ui.viewer.constants import VIEWER_ENTRY_ROLE, LIST_NOTE_ROLE, LIST_PRIMARY_ROLE, LIST_ROW_NAME_HEIGHT_PX, LIST_ROW_SUMMARY_HEIGHT_PX, LIST_STATUS_ROLE, LIST_SUMMARY_ROLE, SHARED_NAME_PREFIX_PROPERTY
 
 
 def fit_list_name(name: str, metrics: QFontMetrics, width: int, shared_prefix: str = "") -> str:
@@ -57,8 +58,7 @@ class ViewerListDelegate(QStyledItemDelegate):
         width = super().sizeHint(option, index).width()
         if entry is not None:
             return group_row_size(entry, width)
-        height = LIST_ROW_HEIGHT_PX if index.data(LIST_SUMMARY_ROLE) else LIST_ROW_SINGLE_HEIGHT_PX
-        return QSize(width, height)
+        return QSize(width, object_row_height(bool(index.data(LIST_SUMMARY_ROLE))))
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:  # noqa: N802 - Qt API
         entry = index.data(VIEWER_ENTRY_ROLE)
@@ -76,28 +76,24 @@ class ViewerListDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
+        # Text keeps its frame; the card and the line use the shared row
+        # geometry (``list_decorations``, D9 V3.4). No bar: the fill is enough.
         rect = option.rect.adjusted(0, 1, 0, -1)
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
         # Hover fades in and out (plan F4) instead of snapping between fills.
         hover = self.hover_animator.progress(index) if self.hover_animator is not None else float(hovered)
         fill = (
-            QColor(theme.selection)
+            blend(QColor(theme.selection), QColor(theme.selection_hover), hover)
             if selected and self.selection_glide is None
             else blend(QColor(theme.panel), QColor(theme.surface_alt), hover)
         )
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(fill)
-        painter.drawRoundedRect(rect.adjusted(2, 1, -2, -1), RADIUS_CONTROL, RADIUS_CONTROL)
+        paint_row_card(painter, option.rect, fill)
         if self.selection_glide is not None:
             self.selection_glide.paint(painter, option.rect)
-        elif selected:
-            # The selection fill is ~1.2:1 against the panel; the accent bar
-            # is what actually makes the current row findable.
-            paint_selection_marker(painter, rect.adjusted(2, 0, 0, 0), theme)
-
-        painter.setPen(QPen(QColor(theme.border), 1))
-        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+        paint_row_line(painter, option.rect, QColor(theme.border))
+        if keyboard_focus_shown(option.widget) and is_current_row(option.widget, index):
+            paint_row_focus_ring(painter, option.rect, ring_colour(option.widget))
 
         left = rect.left() + SPACE_M
         decoration = index.data(Qt.ItemDataRole.DecorationRole)
@@ -124,6 +120,13 @@ class ViewerListDelegate(QStyledItemDelegate):
         mark_rect = list_status_mark_rect(status, right, rect.center().y(), painter.fontMetrics())
 
         text_right = mark_rect.left() - (SPACE_S if mark == "glyph" else SPACE_M) if mark else right
+        note = "" if mark else str(index.data(LIST_NOTE_ROLE) or "")
+        if note:
+            note_width = painter.fontMetrics().horizontalAdvance(note)
+            painter.setPen(QColor(theme.text_muted))
+            painter.drawText(QRectF(right - note_width, rect.top(), note_width + 1, rect.height()),
+                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, note)
+            text_right = right - note_width - SPACE_M
         text_width = max(int(text_right - left), 16)
 
         name_font = QFont(option.font)
@@ -253,9 +256,9 @@ def status_tone(status: str) -> str:
 
 
 def status_chip_tone(word: str) -> str | None:
-    """The header status pill's tone for ``word``, or None for a word the
-    header would not draw as a status. The context panel draws its
-    ``Status`` row with this, so the two pills agree (harmonisation C1)."""
+    """The status pill's tone for ``word``, or None for a word that is not
+    drawn as a status. The context panel draws its ``Status`` row with this,
+    so its pill agrees with the list row's badge (harmonisation C1)."""
 
     return status_tone(word) if is_status_chip(word) else None
 
@@ -265,33 +268,6 @@ def status_badge_colors(status: str) -> tuple[QColor, QColor]:
     bg = QColor(fg)
     bg.setAlpha(STATUS_TONE_FILL_ALPHA)
     return fg, bg
-
-
-STATUS_CHIP_TOOLTIPS = {
-    "acquired": "Acquisition completed for this position.",
-    "done": "Acquisition completed.",
-    "complete": "Every planned image was acquired.",
-    "completed": "Every planned image was acquired.",
-    "available": "The source file is present and readable.",
-    "partial": "Fewer images than expected were acquired.",
-    "incomplete": "Fewer images than expected were acquired.",
-    "warning": "Acquired, but the metadata reports a problem.",
-    "warn": "Acquired, but the metadata reports a problem.",
-    "failed": "Acquisition stopped before a usable series was produced.",
-    "fail": "Acquisition stopped before a usable series was produced.",
-    "error": "The source data could not be interpreted.",
-    "missing": "The expected source file was not found.",
-    "empty": "No images are associated with this item.",
-    "queued": "Planned but not yet acquired.",
-    "pending": "Planned but not yet acquired.",
-    "unknown": "There is not enough metadata to classify this item.",
-}
-
-
-def status_chip_tooltip(value: str) -> str:
-    normalized = value.strip().lower()
-    explanation = STATUS_CHIP_TOOLTIPS.get(normalized)
-    return f"{value} — {explanation}" if explanation else value
 
 
 def is_status_chip(value: str) -> bool:
@@ -321,6 +297,12 @@ def warning_count_text(warnings: list[str]) -> str:
     if not warnings:
         return ""
     return f" · {count_phrase(len(warnings), 'warning')}"
+
+
+def brief_status(reason: str, warnings: list[str]) -> str:
+    """What a tilt series' band says of an exception: the reason, then how many warnings there are."""
+
+    return " · ".join(part for part in (reason, count_phrase(len(warnings), "warning") if warnings else "") if part)
 
 
 def warning_tooltip(warnings: list[str]) -> str:

@@ -7,6 +7,7 @@ from typing import Any
 
 from tomography_session_browser.domain.traversal import has_collection_data
 from tomography_session_browser.domain.tomograms import Tomogram
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.domain.models import (
     BatchPosition,
     Overview,
@@ -25,6 +26,7 @@ from tomography_session_browser.services.markers.context import MarkerContext
 from tomography_session_browser.services.session_linking import atlas_link_resolutions
 from tomography_session_browser.services.navigation import (
     NavigationResolution,
+    SelectionNeed,
     ExposureTiltSeriesResolution,
     resolve_tilt_series_navigation_targets,
     resolve_search_tile_batch_position,
@@ -40,6 +42,7 @@ from tomography_session_browser.services.navigation.exposures import (
     resolve_batch_for_exposure_marker,
     EXPOSURE_SEARCH_MISSING,
     EXPOSURE_SEARCH_PROVENANCE,
+    exposure_drawn_once,
     resolve_search_tile_for_exposure_marker,
     marker_fallback_resolution,
     preferred_batch_marker,
@@ -65,6 +68,24 @@ class NavigationContext:
     def marker_context_for(self, value: Any) -> MarkerContext:
         fallback = self.workspace.project_marker_context(self.failed_tilt_ids)
         return self.workspace.marker_context(value, fallback)
+
+    def resolve_action_target(self, identifier: str | None, *, entity_type: type | tuple[type, ...] | None = None,
+                              source: Any = None) -> NavigationResolution:
+        """ID-originated actions must establish uniqueness in their source scope."""
+        workspace = self.workspace
+        candidates = [value for value in workspace.find_candidates(identifier)
+                      if entity_type is None or isinstance(value, entity_type)]
+        scope = self.context_for_object(source) if source is not None else self.scope
+        members = workspace.members_for(source) if source is not None else ()
+        scoped = [value for value in candidates if (
+            any(workspace.sample_contains(sample, value) for sample in members)
+            if members else workspace.contains(scope, value)
+        )]
+        return navigation_resolution_from_candidates(
+            scoped or candidates, provenance="action.source_scope+id",
+            navigable_explanation="Unique destination in the source scope.",
+            ambiguous_prefix="Ambiguous destination ID", unresolved_explanation="The requested item could not be resolved in the loaded sessions.",
+        )
 
     def batch_for_exposure_marker(self, marker: ImageMarker) -> BatchPosition | None:
         resolution = self.exposure_batch_resolution(marker)
@@ -316,9 +337,35 @@ class NavigationContext:
             add(MarkerType.OVERVIEW, targets.overview, "Overview")
         return region
 
+    def stack_scope(self, stack: ProjectStack) -> Session | Sample | LinkedSampleGroup | ProjectTreeGroup | None:
+        """The scope that lists ``stack``, or ``None`` for no change of scope (P9.4, CC5).
+
+        The one rule for every opener of a stack (``Workspace.project_stacks``
+        says what each scope lists):
+
+        * a stack that is not shown has no scope (``None``); its opener refuses it;
+        * a scope that lists it now is kept (``None`` when that scope is All or not a place);
+        * a linked, kept stack goes where its one session series goes;
+        * an unlinked stack goes to its folder, when exactly one group is that folder.
+        """
+
+        workspace = self.workspace
+        if not workspace.stack_shown(stack):
+            return None
+        if any(listed is stack for listed in workspace.project_stacks(self.scope)):
+            return self.scope if isinstance(self.scope, Session | Sample | LinkedSampleGroup | ProjectTreeGroup) else None
+        series = workspace.series_of_stack(stack)
+        if series is not None:
+            return self.context_for_object(series)
+        folders = [group for group in workspace.project_groups
+                   if group.processing_source is not None and group.processing_source.id == stack.source_id]
+        return folders[0] if len(folders) == 1 else None
+
     def context_for_object(self, value: Any) -> Session | Sample | LinkedSampleGroup | ProjectTreeGroup | None:
         if isinstance(value, Tomogram):
             return self.workspace.tomogram_placement.owner_by_row.get(value.id)
+        if isinstance(value, ProjectStack):
+            return self.stack_scope(value)
         if isinstance(value, LinkedSampleGroup):
             return value
         if isinstance(self.scope, Session) and (
@@ -396,6 +443,11 @@ class NavigationContext:
             source=source,
             search_maps=self.workspace.entities(EntityKind.SEARCH_MAP, context),
             search_tiles=self.workspace.entities(EntityKind.SEARCH_TILE, context),
+            # Projects one tile's markers, and only for an exposure with no row
+            # of its own whose batch's rows share one image.
+            drawn_on=lambda tile: exposure_drawn_once(
+                marker, batch, self.marker_provider(tile, context=self.marker_context_for(tile)),
+            ),
         )
 
     def tilt_resolution_for_exposure_marker(
@@ -406,12 +458,12 @@ class NavigationContext:
         marker_context: MarkerContext | None = None,
     ) -> ExposureTiltSeriesResolution:
         if marker is None or marker.marker_type not in {MarkerType.EXPOSURE_AREA, MarkerType.CAMERA_FOV}:
-            hint = "Select an exposure area to jump to its tilt series."
+            hint = "Select an exposure area to open its tilt series."
             return ExposureTiltSeriesResolution(
                 None,
                 None,
                 hint,
-                resolution=NavigationResolution(explanation=hint, selection_required=True),
+                resolution=NavigationResolution(explanation=hint, selection_needed=SelectionNeed.EXPOSURE_AREA),
             )
         if batch is None:
             resolution = self.exposure_batch_resolution(marker)

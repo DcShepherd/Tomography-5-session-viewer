@@ -120,15 +120,27 @@ class TomogramLocation:
         return AllTomograms(parent, self.version)
 
 
+def residual_group(workspace: Workspace, source_id: str) -> ProjectTreeGroup | None:
+    """The folder's own row, when it has tomograms (or nothing) to place there.
+
+    A fully placed folder that lists tilt stacks has a row too, but a load does
+    not open on it: its tomograms are with their acquisitions.
+    """
+    residual = [group for group in workspace.project_groups
+                if group.processing_source is not None and group.processing_source.id == source_id
+                and not workspace.tomogram_placement.fully_placed(group.processing_source)]
+    return residual[0] if len(residual) == 1 else None
+
+
 def initial_source_scope(workspace: Workspace, source_id: str) -> AcquisitionScope | AllTomograms:
     """Choose the newly loaded source's extant row after link preparation.
 
     A linked source lands on the one project group that holds its owners, so
     a load opens on that project's Summary (not on Tomograms).
     """
-    residual = [group for group in workspace.project_groups if group.processing_source and group.processing_source.id == source_id]
-    if len(residual) == 1:
-        return residual[0]
+    residual = residual_group(workspace, source_id)
+    if residual is not None:
+        return residual
     owners = {id(owner): owner for row in workspace.tomogram_placement.rows if row.source_id == source_id
               and (owner := workspace.tomogram_placement.owner_by_row.get(row.id)) is not None}
     groups = [group for group in workspace.project_groups
@@ -141,6 +153,6 @@ def initial_source_scope(workspace: Workspace, source_id: str) -> AcquisitionSco
 def loaded_scope(workspace: Workspace, scope: Scope) -> Scope:
     """A worker may establish placement that retires the intake's residual row."""
     if (isinstance(scope, ProjectTreeGroup) and scope.processing_source is not None
-            and not any(group.key == scope.key for group in workspace.project_groups)):
+            and residual_group(workspace, scope.processing_source.id) is None):
         return initial_source_scope(workspace, scope.processing_source.id)
     return scope

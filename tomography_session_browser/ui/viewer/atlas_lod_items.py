@@ -14,7 +14,7 @@ from tomography_session_browser.ui.theme import current_palette
 from tomography_session_browser.presentation.design_tokens import CANVAS_CHROME, MONO_FONT_NAME, RADIUS_CARD
 from tomography_session_browser.services.atlas_lod import DASHED_GLYPH_KEYS, atlas_glyph_key, glyph_colour_status, is_unlinked_failure
 from tomography_session_browser.presentation.atlas_colouring import AtlasColouring
-from tomography_session_browser.ui.viewer.marker_paint import CLUSTER_NEUTRAL, atlas_status_color, key_colour
+from tomography_session_browser.ui.viewer.marker_paint import glyph_colour_key, key_colour
 
 
 class AtlasLodMarkerItem(QGraphicsItem):
@@ -69,35 +69,36 @@ class AtlasLodMarkerItem(QGraphicsItem):
     def hoverEnterEvent(self, event) -> None:  # noqa: N802 - Qt signature
         if bool(self._marker.metadata.get("navigation_enabled", True)):
             self._hovered = True
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
             self._update_z_value()
             self.update()
         super().hoverEnterEvent(event)
 
     def hoverLeaveEvent(self, event) -> None:  # noqa: N802 - Qt signature
         self._hovered = False
-        self.unsetCursor()
         self._update_z_value()
         self.update()
         super().hoverLeaveEvent(event)
 
-    def _update_z_value(self) -> None:
-        status = (self._marker.status or "").lower()
+    @property
+    def members(self) -> tuple[ImageMarker, ...]:
+        """The members a cluster's ring was coloured from (empty without a colouring)."""
+
+        return self._members
+
+    def resting_z(self) -> float:
+        """The z-value with no pointer over the glyph: selected, failed, cluster, leaf."""
+
         if self._marker.selected:
-            z_value = 50.0
-        elif self._hovered:
-            z_value = 40.0
-        elif status == "failed":
-            z_value = 30.0
-        elif self._marker.marker_type == MarkerType.BATCH_CLUSTER:
-            z_value = 20.0
-        else:
-            z_value = 10.0
-        self.setZValue(z_value)
+            return 50.0
+        if (self._marker.status or "").lower() == "failed":
+            return 30.0
+        return 20.0 if self._marker.marker_type == MarkerType.BATCH_CLUSTER else 10.0
+
+    def _update_z_value(self) -> None:
+        self.setZValue(40.0 if self._hovered and not self._marker.selected else self.resting_z())
 
     def paint(self, painter: QPainter, _option, _widget=None) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        status = (self._marker.status or "queued").lower()
         if self._marker.marker_type == MarkerType.BATCH_CLUSTER:
             self._paint_cluster(painter)
         else:
@@ -111,7 +112,7 @@ class AtlasLodMarkerItem(QGraphicsItem):
         key = atlas_glyph_key(self._marker)
         status = glyph_colour_status(key)
         colouring = self._colouring
-        colour = atlas_status_color(status) if colouring is None else key_colour(colouring.key_for(self._marker))
+        colour = key_colour(glyph_colour_key(self._marker, colouring))
         rect = QRectF(
             -LEAF_RING_RADIUS_DP,
             -LEAF_RING_RADIUS_DP,
@@ -171,8 +172,7 @@ class AtlasLodMarkerItem(QGraphicsItem):
         diameter = self._radius * 2.0
         ring_radius = diameter / 2.0 - 2.3
         colouring = self._colouring
-        colour = (atlas_status_color(self._marker.status or "queued") if colouring is None
-                  else key_colour(CLUSTER_NEUTRAL))
+        colour = key_colour(glyph_colour_key(self._marker, colouring))
         inner_radius = (
             ring_radius - CLUSTER_SEGMENT_WIDTH_DP / 2.0 - CLUSTER_INNER_GAP_DP
         )
@@ -360,11 +360,6 @@ class AtlasClusterRow(QPushButton):
         explanation = colouring.explanation_for(marker) if colouring is not None else ""
         self.setFixedHeight(24)
         self.setFlat(True)
-        self.setCursor(
-            Qt.CursorShape.PointingHandCursor
-            if bool(marker.metadata.get("navigation_enabled", True))
-            else Qt.CursorShape.ArrowCursor
-        )
         self.setToolTip("\n".join(text for text in (marker.tooltip or "", explanation) if text))
         # The label is painted, not set, so this button has no text for a
         # screen reader to announce. Spell out the batch and its status, and

@@ -78,7 +78,7 @@ class PreviewImage:
         self.current_image_key: Any | None = None
         self.current_image_shape: tuple[int, int] | None = None
         self.overlay_reference_size: tuple[int, int] | None = None
-        # The canvas message ("Loading MRC preview...", "Preview unavailable").
+        # The canvas message ("Loading MRC preview…", "Preview unavailable").
         # Hidden whenever the viewer tab's empty-state panel is showing, so the
         # two never say the same thing on top of each other.
         self.placeholder_item: QGraphicsTextItem | None = None
@@ -98,6 +98,8 @@ class PreviewImage:
         # user back on the same image returns them to where they were.
         self.camera.remember_current_view()
         self.interaction.close_cluster_popup()
+        # The scene deletes the glyphs a running regroup fades in: end it first.
+        self.view.parts.marker_layer.swap_scene(False)
         self.scene.clear()
         self.pixmap_item = None
         self.overlay_reference_size = None
@@ -133,7 +135,9 @@ class PreviewImage:
 
         if self.placeholder_item is not None:
             self.placeholder_item.setDefaultTextColor(QColor(current_palette().text_muted))
-        self.view.parts.marker_layer.redraw_markers()
+        layer = self.view.parts.marker_layer
+        layer.invalidate_items()
+        layer.redraw_markers()
         self.view.viewport().update()
 
     def set_placeholder_visible(self, visible: bool) -> None:
@@ -331,10 +335,15 @@ class PreviewImage:
             self.current_image_key = logical_image_key
             self.camera.expect_new_image()
         preserve_current_view = (preserve_view or same_logical_image) and old_center is not None
+        # The scene deletes the glyphs a running regroup fades in: end it
+        # first, or, for a new level of the same image, lift it off to go on.
+        layer = self.view.parts.marker_layer
+        new_level = same_logical_image and old_rect is not None and old_rect.width() > 0
+        lifted = layer.swap_scene(new_level)
         self.scene.clear()
         self.placeholder_item = None
-        self.view.parts.marker_layer.forget_items()
         pixmap_item = self.pixmap_item = self.scene.addPixmap(pixmap)
+        layer.scene_swapped(pixmap_item.boundingRect().width() / old_rect.width() if new_level and old_rect is not None else None)
         pixmap_item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
         pixmap_item.setZValue(0)
         self.current_image_shape = (pixmap.height(), pixmap.width())
@@ -369,7 +378,7 @@ class PreviewImage:
         ):
             self.camera.maybe_fit_initial_view()
         new_range = self.camera.record_view_range()
-        self.view.parts.marker_layer.redraw_markers()
+        layer.redraw_markers(continue_goo=lifted)
         self.camera.report_zoom()
         if dissolve_from is not None:
             self.transition.show(dissolve_from)

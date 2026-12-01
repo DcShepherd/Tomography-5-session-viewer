@@ -216,12 +216,19 @@ def _warp(text: str, source: str, pattern: str = "") -> ProcessingEvidence:
     fields = (
         ("warp.ctf_specimen_thickness", "Specimen thickness", "Å", THICKNESS_FIELD, "thickness"),
         ("warp.ctf_resolution", "CTF fit", "Å", "CTFResolutionEstimate", "resolution"),
-        ("warp.ctf.defocus", "Defocus", "µm", "Defocus", "signed"),
+        # Warp's series value is the mean of its tilt values (Warp format review P2, D7).
+        ("warp.ctf.defocus", "Mean defocus", "µm", "Defocus", "signed"),
         ("warp.ctf.defocus_delta", "Astigmatism delta defocus", "µm", "DefocusDelta", "signed"),
     )
     ctfs = root.findall("CTF")
+    # Warp writes a CTF block in every series file, with its defaults (Defocus 1.0 µm,
+    # DefocusDelta 0) until a fit; only a fit writes OptionsCTF. Without it the block
+    # records nothing (Warp format review D1, 21 November 2026).
+    fitted = root.find("OptionsCTF") is not None
     for definition, label, unit, field, rule in fields:
         if rule == "signed":
+            if not fitted:
+                continue
             if len(ctfs) > 1:
                 warnings.append(f"{field}: multiple CTF blocks are ambiguous.")
                 continue

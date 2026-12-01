@@ -405,7 +405,7 @@ VALUE_TEXT_STYLE = _style(
     textColor=TEXT_STRONG,
 )
 
-# A readout that is an absence ("n/a"): the same face, in the muted colour.
+# A readout that is an absence ("Not recorded", or "–" in a table): the same face, in the muted colour.
 VALUE_MUTED_STYLE = _style(
     "ReportValueMuted",
     fontName=MONO,
@@ -498,9 +498,11 @@ TABLE_CELL_STYLE = _style(
 # Card geometry
 # =============================================================================
 
-#: Corner radius of cards and framed rows (``design_tokens.RADIUS_CARD`` at print size).
+#: Corner radius of cards and framed rows at print size. The PDF keeps its own
+#: radii; the app's radius scale (``design_tokens.RADIUS_*``) does not move them
+#: (plan R1, owner decision Q4 a, 28 November 2026).
 CARD_RADIUS = 5.0
-#: Corner radius of chips and badges (``design_tokens.RADIUS_CONTROL``).
+#: Corner radius of chips and badges at print size.
 CONTROL_RADIUS = 2.5
 CARD_PADDING = 9.0
 CARD_GAP = 8.0

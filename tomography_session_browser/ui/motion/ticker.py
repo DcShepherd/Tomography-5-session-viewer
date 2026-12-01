@@ -13,7 +13,10 @@ class Ticker(QObject):
 
     def __init__(self) -> None:
         super().__init__()
-        self._active: list[Animation] = []
+        #: Each running animation, with when it joined, until its first step.
+        #: A first step is never longer than the time since it joined, so a
+        #: reveal that joins mid-run does not inherit the running frame's step.
+        self._active: dict[Animation, float | None] = {}
         self._timer: QTimer | None = None
         self._last_tick = 0.0
 
@@ -28,13 +31,12 @@ class Ticker(QObject):
     def add(self, spring: Animation) -> None:
         if spring in self._active:
             return
-        self._active.append(spring)
+        self._active[spring] = time.perf_counter()
         if not self.is_running:
             self._start()
 
     def remove(self, spring: Animation) -> None:
-        if spring in self._active:
-            self._active.remove(spring)
+        self._active.pop(spring, None)
         if not self._active:
             self._stop()
 
@@ -44,16 +46,20 @@ class Ticker(QObject):
     def advance(self, dt: float) -> None:
         """Step every active spring by ``dt`` seconds (also used by tests)."""
 
-        for spring in list(self._active):
+        self._advance(lambda _joined: dt)
+
+    def _advance(self, step_for) -> None:
+        for spring, joined in list(self._active.items()):
             # One animation's update or finish may stop another further down
             # this frame's list (a smooth scroll moving a tree's scroll bar
             # ends its branch reveal). A stopped animation belongs to whoever
             # stopped it: it is neither stepped nor settled here.
             if spring not in self._active:
                 continue
-            spring.step(dt)
+            self._active[spring] = None
+            spring.step(step_for(joined))
             if spring.settled and spring in self._active:
-                self._active.remove(spring)
+                del self._active[spring]
                 spring.notify_settled()
         if not self._active:
             self._stop()
@@ -79,7 +85,9 @@ class Ticker(QObject):
         now = time.perf_counter()
         dt = min(MAX_STEP_S, max(0.0, now - self._last_tick))
         self._last_tick = now
-        self.advance(dt)
+        # A stall still slows motion (the cap), and a late joiner's first step
+        # is only as long as it has been running.
+        self._advance(lambda joined: dt if joined is None else min(dt, max(0.0, now - joined)))
 
 
 TICKER = Ticker()

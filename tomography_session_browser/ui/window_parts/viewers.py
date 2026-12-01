@@ -6,8 +6,6 @@ from typing import (
 )
 from PySide6.QtCore import (
     QObject,
-    QPoint,
-    QRect,
     QSignalBlocker,
 )
 from PySide6.QtWidgets import (
@@ -29,6 +27,7 @@ from tomography_session_browser.domain.models import (
     Session,
     TiltSeries,
 )
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.presentation.viewer_tabs import (
     PreparedTabsCache,
     PreparedViewerTab,
@@ -40,14 +39,12 @@ from tomography_session_browser.ui.viewer.atlas_overlay_state import AtlasOverla
 from tomography_session_browser.services.navigation import (
     tab_label_for_object,
 )
-from tomography_session_browser.services.tilt_angle_service import (
-    stack_order_tilt_angles,
-)
 from tomography_session_browser.ui.viewer.models import AtlasCollectionOverlayOption, ViewerViewState
 from tomography_session_browser.presentation.context_stack import (
     ENTITY_DISPLAY_LABELS,
     describe_scope_value,
     entity_display_label,
+    entity_display_label_singular,
     tab_key_for_display_label,
 )
 from tomography_session_browser.presentation.navigation_history import HistoryLocation
@@ -76,8 +73,8 @@ from tomography_session_browser.ui.window_parts.contracts import (
 from tomography_session_browser.ui.window_parts.state import (
     WindowState,
 )
-from tomography_session_browser.presentation.formatting import format_tilt_angle
 from tomography_session_browser.ui.window_parts.support import VIEWER_STATE_CACHE_LIMIT
+from tomography_session_browser.presentation.stack_choice import NOT_LINKED
 from tomography_session_browser.presentation.tab_keys import TabKey, VIEWER_TAB_KEYS
 from tomography_session_browser.presentation.tomogram_tabs import prepare_tomogram_tab
 from tomography_session_browser.presentation.tomogram_arrival import TomogramArrival, valid_arrival
@@ -92,6 +89,7 @@ from tomography_session_browser.presentation.tomogram_selection import (
     FolderTomograms,
     TreeRowRefusal,
     acquisition_scope,
+    residual_group,
     tree_row_destination,
 )
 
@@ -166,8 +164,10 @@ class ViewerCoordinator(QObject):
             self.cancel_scope_preparation()
             if TAB_LABELS[self.ui.tabs.currentIndex()] != TabKey.TOMOGRAMS:
                 self.ui.tabs.setCurrentIndex(TAB_LABELS.index(TabKey.TOMOGRAMS))
-                if departure is not None:
-                    self.parts.history.record_history(departure)
+            if departure is not None:
+                # Enter is a jump even when the tab is showing already; a
+                # repeat of the current place records nothing.
+                self.parts.history.record_history(departure)
             return True
         self.request_scope(destination, label, destination_tab=TabKey.TOMOGRAMS, departure=departure)
         return True
@@ -207,7 +207,7 @@ class ViewerCoordinator(QObject):
             if (arrival is not None and arrival.history_index is None and current.arrival is not None
                     and current.arrival.history_index is None):
                 departure = current.departure
-        self.window.statusBar().showMessage(f"Preparing {label}...")
+        self.window.statusBar().showMessage(f"Preparing {label}…")
         viewer_scope = value  # The typed selection owns folder and version; the request derives its acquisition scope.
         scope_value = dashboard_scope_value(self.state.review.workspace, viewer_scope, self.state.review.workspace.atlas_label)
         owner.request(self.state.review.workspace, scope, viewer_scope, value, label, destination_tab,
@@ -262,17 +262,22 @@ class ViewerCoordinator(QObject):
             return item.text(0)
         return getattr(target, "label", None) or getattr(target, "name", None) or "dataset"
 
-    def open_tomogram_arrival(self, key: str, parent_key: str) -> None:
+    def open_tomogram_arrival(self, key: str, parent_key: str | None) -> None:
+        """Open a tomogram of the verified series ``parent_key``, or (``None``) of a project stack."""
+
         workspace = self.state.review.workspace
-        owner = workspace.tomogram_placement.owner_by_row.get(key)
-        if owner is None or not any(row.id == key for row in workspace.tomogram_placement.by_parent.get(parent_key, ())):
+        placement = workspace.tomogram_placement
+        owner = placement.owner_by_row.get(key)
+        listed = placement.rows if parent_key is None else placement.by_parent.get(parent_key, ()) if owner is not None else ()
+        row = next((row for row in listed if row.id == key), None)
+        if row is None:
             self.parts.context.post_navigation_message("The selected tomogram link is no longer available.")
             return
         tab = self.ui.tomogram_tab
         scope = self.parts.scopes.viewer_tab_context()
         population = frozenset(row.id for row in workspace.tomograms(scope))
         if key not in population:
-            scope = AllTomograms(owner)
+            scope = AllTomograms(owner) if owner is not None else residual_group(workspace, row.source_id)
         listing = tab.review_list
         arrival = TomogramArrival(key, parent_key, listing.filter_value(), listing.membership,
                                   frozenset(listing.rows), population_scope=tab.population_scope)
@@ -326,7 +331,8 @@ class ViewerCoordinator(QObject):
                     processing_only=payload.tomograms.processing_only)
                 if self.ui.tomogram_tab.arrival_filters_cleared:
                     self.state.review.pending_filter_notice = "Filters cleared to show the selected tomogram."
-                message = "Opened the verified tomogram." if arrival.history_index is None else "Restored the saved tomogram."
+                opened = "Opened the verified tomogram." if arrival.parent_key is not None else "Opened the tomogram of this tilt series."
+                message = opened if arrival.history_index is None else "Restored the saved tomogram."
                 self.parts.context.show_arrival_message(" ".join(filter(None, (message, payload.tomograms.notice))))
             elif payload.tomograms.notice:
                 self.parts.context.post_navigation_message(payload.tomograms.notice)
@@ -559,7 +565,11 @@ class ViewerCoordinator(QObject):
     def open_tomogram_parent(self, row_key: str) -> None:
         link = self.state.review.workspace.tomogram_links.get(row_key)
         if link is None or link.status != "resolved":
-            self.ui.tomogram_tab.status.message.setText(link.explanation if link else "No recorded parent is available.")
+            stack = self.listed_stack(row_key)
+            if stack is not None:
+                self.parts.navigation.open_resolved_destination(stack, message=f"Opened project stack {stack.name}.")
+                return
+            self.ui.tomogram_tab.status.message.setText(link.explanation if link else NOT_LINKED)
             return
         targets = [value for value in self.state.review.workspace.entities(EntityKind.TILT_SERIES)
                    if entity_key_text(value) == link.target_key]
@@ -570,8 +580,17 @@ class ViewerCoordinator(QObject):
         target = targets[0]
         self.parts.navigation.enter_navigation_scope(target)
         self.select_viewer_object(target)
-        self.parts.context.show_arrival_message(f"Opened linked Tilt series {target.name}.")
+        self.parts.context.show_arrival_message(f"Opened linked {entity_display_label_singular(TabKey.TILT_SERIES)} {target.name}.")
         self.parts.history.record_history(departure)
+
+    def listed_stack(self, row_key: str) -> ProjectStack | None:
+        """The project stack of a tomogram's series, when this scope's Tilt series tab lists it."""
+
+        workspace = self.state.review.workspace
+        row = next((row for row in workspace.tomogram_placement.rows if row.id == row_key), None)
+        stack = workspace.stack_for_tomogram(row) if row is not None else None
+        listed = workspace.project_stacks(self.parts.scopes.viewer_tab_context())
+        return next((value for value in listed if value is stack), None)
 
     def select_viewer_object(self, value: Any, *, update_context: bool = True) -> None:
         previous = self.state.review.suppress_viewer_context
@@ -708,26 +727,12 @@ class ViewerCoordinator(QObject):
             self.parts.context.set_context(self.parts.scopes.label_for(value), value)
 
 
-    def list_column_rect(self) -> QRect | None:
-        """The shown viewer tab's list column in window coordinates, or None.
-
-        None on a page with no such column (the Session summary), and while the
-        list is out of sight (collapsed to the selector, B5.2): the Context
-        drawer then takes its own width.
-        """
-
-        index = self.ui.tabs.currentIndex()
-        tab = self.ui.review_tabs.get(TAB_LABELS[index]) if 0 <= index < len(TAB_LABELS) else None
-        panel = None if tab is None else tab.list_column()
-        if panel is None or not panel.isVisibleTo(tab) or panel.width() <= 0:
-            return None
-        return QRect(panel.mapTo(self.window, QPoint(0, 0)), panel.size())
-
     def viewer_item_selected(self, value: Any) -> None:
         if self.state.review.suppress_viewer_context:
             return
         self.cancel_scope_preparation()
-        if isinstance(value, Tomogram):
+        if isinstance(value, Tomogram | ProjectStack):
+            # A processing folder's own row: no session scope follows it.
             self.parts.context.set_context(value.name, value)
             self.parts.context.refresh_context_header()
             return
@@ -812,7 +817,7 @@ class ViewerCoordinator(QObject):
         )
         if current is not None:
             self.parts.context.set_context(self.parts.scopes.label_for(current), current)
-        self.parts.context.show_toast("Cleared marker selection and highlights.")
+        self.parts.context.show_toast("Cleared marker selection and highlights")
 
 
     def switch_to_group_tab(self, label: str) -> None:
@@ -837,47 +842,3 @@ class ViewerCoordinator(QObject):
                 self.ui.viewer_tabs[current_label].select_object(value)
             finally:
                 self.state.review.suppress_viewer_context = previous
-
-
-    def tilt_angle_for(self, value: Any, index: int) -> str | None:
-        if not isinstance(value, TiltSeries):
-            return None
-        angle_info = self.parts.viewers.stack_order_tilt_angles(value)
-        if angle_info is None:
-            return None
-        angles, source = angle_info
-        if index >= len(angles):
-            return None
-        angle = angles[index]
-        if isinstance(angle, int | float):
-            suffix = " (inferred)" if source == "inferred" else ""
-            return f"{format_tilt_angle(float(angle))}{suffix}"
-        return None
-
-
-    def stack_order_tilt_angles(self, tilt_series: TiltSeries) -> tuple[list[float], str] | None:
-        frame_count = self.parts.viewers.frame_count_for_tilt_series(tilt_series)
-        return stack_order_tilt_angles(tilt_series, frame_count)
-
-
-    def frame_angle_source(self, tilt_series: TiltSeries, frame_count: int) -> str:
-        angle_info = self.parts.viewers.stack_order_tilt_angles(tilt_series)
-        if angle_info is None:
-            return "unavailable"
-        _angles, source = angle_info
-        return source
-
-
-    def frame_count_for_tilt_series(self, tilt_series: TiltSeries) -> int:
-        if tilt_series.mrc_metadata is not None and tilt_series.mrc_metadata.nz:
-            return tilt_series.mrc_metadata.nz
-        return len(tilt_series.sections)
-
-
-    def frame_metadata_for(self, tilt_series: TiltSeries, frame_index: int) -> dict[str, Any] | None:
-        metadata = tilt_series.mrc_metadata
-        if metadata is None or frame_index < 0 or frame_index >= len(metadata.frame_metadata):
-            return None
-        frame_metadata = metadata.frame_metadata[frame_index]
-        return frame_metadata if isinstance(frame_metadata, dict) else None
-

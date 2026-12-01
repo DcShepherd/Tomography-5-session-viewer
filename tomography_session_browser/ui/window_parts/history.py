@@ -1,5 +1,7 @@
 """HistoryController owns its window interaction responsibilities."""
 from __future__ import annotations
+from tomography_session_browser.domain.identity import entity_key_text
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.presentation.tomogram_arrival import TomogramArrival
 from tomography_session_browser.presentation.tomogram_list_filter import ListFilter
 from tomography_session_browser.presentation.tab_keys import TabKey
@@ -12,7 +14,8 @@ from PySide6.QtCore import (
     QObject,
     QSignalBlocker,
 )
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction
+from tomography_session_browser.ui.shortcut_text import with_key
 from PySide6.QtWidgets import (
     QMainWindow,
 )
@@ -125,12 +128,10 @@ class HistoryController(QObject):
 
         if self.state.history.suppress_history_record:
             return
-        if departure is not None:
-            self.state.history.history.record(departure)
         location = self.parts.history.current_history_location()
+        self.state.history.history.record_jump(departure, location)
         if location is None:
             return
-        self.state.history.history.record(location)
         self.parts.history.update_history_actions()
 
 
@@ -149,8 +150,7 @@ class HistoryController(QObject):
 
     def describe_history_action(self, action: QAction, direction: str, location: HistoryLocation | None) -> None:
         text = destination_text(direction, location) if location is not None else IDLE_TEXT[direction]
-        hint = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
-        action.setToolTip(f"{text}  ({hint})" if hint else text)
+        action.setToolTip(with_key(text, action.shortcut()))
         button = self.ui.main_toolbar.widgetForAction(action)
         if button is not None:
             button.setAccessibleDescription(text)
@@ -200,9 +200,29 @@ class HistoryController(QObject):
                                               destination_tab=TabKey.TOMOGRAMS, arrival=intent)
             self.update_history_actions()
             return True
+        if location.object_type == ProjectStack.__name__ and (refusal := self.stack_refusal(location)):
+            self.parts.context.post_navigation_message(refusal)
+            return False
         self.parts.viewers.cancel_scope_preparation()
         history.commit_cursor(index, history.revision)
         return self.apply_history_location(location, direction=direction)
+
+    def stack_refusal(self, location: HistoryLocation) -> str:
+        """Why Back or Forward cannot open a saved tilt stack of a project, or "" when its scope lists it.
+
+        It is never redirected to the session series that has the same data.
+        """
+
+        workspace = self.state.review.workspace
+        if any(entity_key_text(stack) == location.object_key
+               for stack in workspace.project_stacks(self.scope_for_location(location))):
+            return ""
+        hidden = next((stack for source in workspace.processing_sources for stack in source.stacks
+                       if entity_key_text(stack) == location.object_key and not workspace.stack_shown(stack)), None)
+        if hidden is None:
+            return f"The tilt series {location.label} is no longer in this list."
+        return (f"The project stack {location.label} is not shown. "
+                f"Change this in the Context of {workspace.folder_label(hidden.source_id)}.")
 
     def apply_history_location(
         self,

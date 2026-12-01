@@ -88,6 +88,10 @@ class SmoothScrollTree(QTreeWidget):
         super().__init__(parent)
         self._branch_watch: _BranchWatch | None = None
         self._branch_reveal: BranchReveal | None = None
+        self._reveal_index = QPersistentModelIndex()
+        #: The branch, offset and velocity of a reveal that input just ended,
+        #: for a reversal of that branch to continue from (D5).
+        self._reversal: tuple[QPersistentModelIndex, float, float] | None = None
         self._open_rows: tuple[PaintedRow, ...] = ()
         self._closed_rows: tuple[PaintedRow, ...] = ()
         self._mapped_press: tuple[QPersistentModelIndex, QPoint, int] | None = None
@@ -155,6 +159,8 @@ class SmoothScrollTree(QTreeWidget):
         self._end_branch_reveal()
         item = self.currentItem()
         key = event.key()
+        if key == Qt.Key.Key_Asterisk:
+            self._reversal = None  # it opens descendants too: another extent
         if item is not None and (key in _TOGGLE_KEYS or _BRANCH_KEYS.get(key) == (not item.isExpanded())):
             self._watch_branch(item)
         super().keyPressEvent(event)
@@ -172,7 +178,11 @@ class SmoothScrollTree(QTreeWidget):
         reveal = self._branch_reveal
         self._branch_reveal = None
         self._open_rows = self._closed_rows = ()
+        self._reversal = None
         if reveal is not None and shiboken6.isValid(reveal):
+            if reveal.moving:
+                # Read before ``dismiss``, which rests the spring.
+                self._reversal = (self._reveal_index, reveal.offset, reveal.velocity)
             reveal.dismiss()
 
     def _map_painted_press(self, event: QMouseEvent) -> QMouseEvent:
@@ -252,9 +262,10 @@ class SmoothScrollTree(QTreeWidget):
             return
         if expanded == watch.expanded:
             if not keep:
-                self._branch_watch = None
+                self._branch_watch = self._reversal = None
             return
         self._branch_watch = None
+        reversal, self._reversal = self._reversal, None
         if not index.isValid():
             return
         self.executeDelayedItemsLayout()
@@ -277,7 +288,13 @@ class SmoothScrollTree(QTreeWidget):
         opened, closed = (now, watch.picture) if expanded else (watch.picture, now)
         current_rows = visible_row_snapshot(self)
         self._open_rows, self._closed_rows = (current_rows, watch.rows) if expanded else (watch.rows, current_rows)
-        self._branch_reveal = BranchReveal(viewport, top, opened, closed, extent, opening=expanded)
+        # A reversal of the same branch (by identity, never geometry) carries
+        # on from where its rows were painted.
+        start, velocity = ((reversal[1], reversal[2]) if reversal is not None and reversal[0] == QPersistentModelIndex(index)
+                           else (None, 0.0))
+        self._reveal_index = QPersistentModelIndex(index)
+        self._branch_reveal = BranchReveal(viewport, top, opened, closed, extent, opening=expanded,
+                                           start=start, velocity=velocity)
 
     def _branch_extent(self, index: QModelIndex) -> int:
         """Height of the visible rows under an open branch, up to a viewport."""

@@ -1,14 +1,18 @@
 """Rotation, paired pivot state and the 150 ms idle refinement boundary."""
 from dataclasses import replace
 import numpy as np
-from PySide6.QtCore import QSignalBlocker, QSize, QTimer
+from PySide6.QtCore import QSignalBlocker, QTimer
 from PySide6.QtWidgets import QPushButton, QMenu, QWidgetAction, QDoubleSpinBox, QComboBox, QWidget, QFormLayout
 from tomography_session_browser.presentation.design_tokens import CANVAS_CHROME
 from tomography_session_browser.ui.icons import themed_icon
+from tomography_session_browser.ui.shortcut_text import with_key
+from tomography_session_browser.ui.tomograms.commands import KEYS
 from tomography_session_browser.services.volume.oblique import AXES, mapping, view_rotation
 from tomography_session_browser.services.volume.render import calibrated_spacing
 from tomography_session_browser.services.volume.models import RenderResult
 from tomography_session_browser.ui.tomograms.rotation_sliders import ROTATION_INCREMENTS, RotationSliders, degrees, shown_tenths
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
+from tomography_session_browser.ui.icons import icon_size
 
 
 def angles_text(tenths) -> str:
@@ -31,16 +35,16 @@ class ObliqueControls:
         # The padlock shows the pivot's state; the toolbar is canvas chrome.
         self.lock = QPushButton(parent)
         self.lock.setObjectName("tomogramLockButton")
-        self.lock.setIconSize(QSize(16, 16))
+        self.lock.setIconSize(icon_size(ICON_STANDARD))
         self.lock.setAccessibleName("Lock the pivot")
         self.lock.setIcon(themed_icon("unlock", color=CANVAS_CHROME.text, size=16))
         self.lock.setCheckable(True)
-        self.lock.setToolTip("Lock the pivot (Ctrl+L). When unlocked, a double-click moves it.")
+        self.lock.setToolTip(with_key("Lock the pivot. When unlocked, a double-click moves it.", KEYS["tomograms.pivot-lock"]))
         self.lock.toggled.connect(self.set_lock)
         # The icon and the three angles, also at zero; the toolbar reserves the widest text.
         self.angles = QPushButton(angles_text((0, 0, 0)), parent)
         self.angles.setIcon(themed_icon("rotate-3d", color=CANVAS_CHROME.text, size=16))
-        self.angles.setIconSize(QSize(16, 16))
+        self.angles.setIconSize(icon_size(ICON_STANDARD))
         self.angles.setAccessibleName("Angles")
         self.angles.setToolTip("The view tilt, in degrees. The app turns about Z, then Y, then X.")
         # A popup follows the application theme, outside the dark canvas chrome.

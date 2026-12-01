@@ -3,14 +3,15 @@ from tomography_session_browser.ui.widgets.link_button import link_button
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
+from dataclasses import replace
 
-from tomography_session_browser.presentation.tomogram_context import TomogramContext
-from tomography_session_browser.presentation.design_tokens import SPACE_S, SPACE_XS
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
+
+from tomography_session_browser.presentation.tomogram_context import ContextValue, TomogramContext, not_recorded_line, recorded_tiles
+from tomography_session_browser.presentation.design_tokens import CONTEXT_LABEL_COLUMN_WIDTH, CONTROL_HEIGHT, SPACE_S
 from tomography_session_browser.ui.context.fields import ContextScroll, copy_button, evidence_row, file_row, section, text_label, value_row
-from tomography_session_browser.ui.dashboard.common import CardBox, card_layout, pill
+from tomography_session_browser.ui.dashboard.common import pill
 from tomography_session_browser.ui.widgets.metadata_callout import MetadataCallout
-from tomography_session_browser.ui.dashboard.layout import ResponsiveCardGrid
 
 
 class TomogramDetails(ContextScroll):
@@ -36,6 +37,7 @@ class TomogramDetails(ContextScroll):
         row.addWidget(text_label(model.version, identity, 'metaKey'), 1)
         self.copy_details = copy_button(model.to_text(), identity, label='Copy details')
         self.copy_details.setObjectName('copyTomogramContext')
+        self.copy_details.setMinimumHeight(CONTROL_HEIGHT)  # a 28 px target (polish batch 6)
         row.addWidget(self.copy_details)
         self.layout_.addWidget(identity)
         self.layout_.addWidget(section('From tilt series', self.body))
@@ -43,39 +45,32 @@ class TomogramDetails(ContextScroll):
         self.parent_button.setText(model.parent.label)
         self.parent_button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.parent_button.setMinimumWidth(0)
+        # Its text starts on the pane's left edge, under the heading (polish batch 8, A1);
+        # the row keeps a standard 28 px target.
+        self.parent_button.setProperty('onTextLine', 'leading')
+        self.parent_button.setMinimumHeight(CONTROL_HEIGHT)
+        # A tool button centres its text in the style's margins; no wider than the
+        # text, its 8 px right padding and 1 px borders, the text starts on the edge.
+        self.parent_button.ensurePolished()
+        self.parent_button.setMaximumWidth(self.parent_button.fontMetrics().horizontalAdvance(model.parent.label) + SPACE_S + 2)
         self.parent_button.setEnabled(model.parent.target_key is not None)
         self.parent_button.setToolTip(model.parent.label + '\n' + model.parent.explanation)
         self.parent_button.setAccessibleDescription(model.parent.explanation)
         self.parent_button.clicked.connect(lambda: self.parent_requested.emit(model.row_key))
-        self.layout_.addWidget(self.parent_button)
-        if model.parent.target_key is None:
+        # Left-aligned like the rows under it, not centred in the column (D9 V3.3).
+        self.layout_.addWidget(self.parent_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        if model.parent.target_key is None or model.parent.project_stack:
             self.layout_.addWidget(text_label(model.parent.explanation, self.body))
         self.layout_.addWidget(section('Recorded values', self.body))
-        cards = []
-        for tile in model.tiles:
-            card = CardBox(self.body)
-            card.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            layout = card_layout(card)
-            layout.setContentsMargins(SPACE_S, SPACE_S, SPACE_S, SPACE_S)
-            layout.setSpacing(SPACE_XS)
-            layout.addWidget(text_label(tile.label, card, 'metaKey'))
+        # Key and value rows for what is there; the rest named once, on one muted line (B4, D6).
+        for tile in recorded_tiles(model.tiles):
             for value in tile.values:
-                if len(tile.values) > 1:
-                    layout.addWidget(text_label(value.label, card))
-                number = text_label(value.display, card, 'healthValue')
-                number.setToolTip(value.detail)
-                number.setAccessibleName(value.label + ': ' + value.display)
-                number.setAccessibleDescription(value.detail)
-                number.setProperty('valueState', value.state)
-                layout.addWidget(number)
-                if value.tag:
-                    tag = pill(value.tag, '')
-                    tag.setParent(card)
-                    tag.setToolTip(value.qualifier)
-                    layout.addWidget(tag, alignment=Qt.AlignmentFlag.AlignLeft)
-            layout.addStretch(1)
-            cards.append(card)
-        self.layout_.addWidget(ResponsiveCardGrid(cards, breakpoints=((240, 2),)))
+                key = tile.label if len(tile.values) == 1 else f'{tile.label} · {value.label}'
+                self.layout_.addWidget(self.recorded_row(replace(value, label=key), value))
+        self.not_recorded: QLabel | None = None
+        if missing := not_recorded_line(model.tiles):
+            self.not_recorded = text_label(missing, self.body, 'metaValueDetail')
+            self.layout_.addWidget(self.not_recorded)
         self.layout_.addWidget(section('Volume', self.body))
         for value in model.volume:
             self.layout_.addWidget(value_row(value, self.body))
@@ -98,6 +93,22 @@ class TomogramDetails(ContextScroll):
             self.add_alignment_action(action, model.row_key)
         self.layout_.addStretch(1)
         self.verticalScrollBar().setValue(0)
+
+    def recorded_row(self, shown: ContextValue, value: ContextValue) -> QWidget:
+        """``value`` under the key ``shown.label``; a "By name" mark sits under the value."""
+
+        row = value_row(shown, self.body)
+        number = row.findChild(QLabel, 'metaValue')
+        number.setAccessibleName(value.label + ': ' + value.display)
+        if value.tag:
+            tag = pill(value.tag, '')
+            tag.setParent(row)
+            tag.setToolTip(value.qualifier)
+            line = QHBoxLayout()
+            line.setContentsMargins(CONTEXT_LABEL_COLUMN_WIDTH + SPACE_S, 0, 0, 0)
+            line.addWidget(tag, 0, Qt.AlignmentFlag.AlignLeft)
+            row.layout().addLayout(line)
+        return row
 
     def add_alignment_action(self, action, row_key: str) -> None:
         cards = [card for card in self.body.findChildren(MetadataCallout) if card.warning == action.card]

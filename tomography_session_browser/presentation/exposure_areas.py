@@ -55,3 +55,40 @@ def exposure_areas(markers: Iterable[ImageMarker]) -> list[ExposureArea]:
             exposure_area_title(marker, number), marker.status or "Status not recorded", on_image,
         ))
     return choices
+
+
+#: Neighbouring chips with one note that read as a range ("4.2 – 4.6"), not a list.
+RANGE_MIN_CHIPS = 3
+
+
+def image_notes(areas: Iterable[ExposureArea]) -> str:
+    """One note line for the chips that are not on this image (D9 V1.3).
+
+    The chips are grouped by note, in chip order. Three or more neighbouring
+    chips with the same note read as a range ("4.2 – 4.6"); one or two are
+    listed ("4.2, 4.3"). A chip with another note, or one on the image, ends a
+    run, so gaps stay visible: "4.2, 4.4 – 4.6: not on this image". Groups are
+    joined with " · ". Neighbouring means next to each other in chip order: the
+    labels are never read as numbers.
+    """
+
+    runs: dict[str, list[list[str]]] = {}
+    previous: str | None = None
+    for area in areas:
+        note = area.image_note if area.on_image is not True else None
+        if note is not None:
+            group = runs.setdefault(note, [])
+            if note != previous or not group:
+                group.append([])
+            group[-1].append(area.label)
+        previous = note
+    parts = []
+    for note, group in runs.items():
+        pieces = []
+        for run in group:
+            if len(run) >= RANGE_MIN_CHIPS:
+                pieces.append(f"{run[0]} – {run[-1]}")
+            else:
+                pieces.extend(run)
+        parts.append(f"{', '.join(pieces)}: {note}")
+    return " · ".join(parts)

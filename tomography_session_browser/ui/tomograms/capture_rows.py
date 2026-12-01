@@ -137,7 +137,7 @@ class RecoveryRow(QFrame):
         column.addWidget(self.detail)
         actions = QHBoxLayout()
         self.retry_button = link_button("Retry history" if job.saved_record else "Retry snapshot", self)
-        self.folder_button = link_button("Select folder…", self)
+        self.folder_button = link_button("Select folder", self)
         self.dismiss_button = link_button("Dismiss", self)
         self.folder_button.setVisible(job.saved_record is None)
         for button, signal in ((self.retry_button, self.retry_requested),

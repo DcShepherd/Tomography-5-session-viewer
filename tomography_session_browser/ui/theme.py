@@ -163,13 +163,22 @@ def mark_theme_region(widget: QWidget) -> None:
     _THEME_REGIONS.add(widget)
 
 
+def theme_accent(palette: ThemePalette) -> str:
+    """The accent native marks are drawn in: 3:1 or more on the theme's surface."""
+
+    return palette.accent if palette.name == "dark" else palette.accent_strong
+
+
 def style_application(app: QApplication, palette: ThemePalette) -> ThemePalette:
     """Start-up styling: the app's proxy style, then ``palette``'s theme.
 
     The application and its capture tools call this one function, so a tool's
     screenshots use the same style as the app (GR-07).
     """
+    from tomography_session_browser.ui.widgets.focus_ring import install_focus_ring  # noqa: PLC0415 - it imports this module
+
     app.setStyle(AppStyle(app.style().objectName()))
+    install_focus_ring(app)
     return apply_theme(app, palette)
 
 
@@ -202,7 +211,10 @@ def apply_theme(app: QApplication, palette: ThemePalette | None = None) -> Theme
                                  (QPalette.ColorRole.Button, chosen.surface),
                                  (QPalette.ColorRole.ButtonText, chosen.text),
                                  (QPalette.ColorRole.Highlight, chosen.selection),
-                                 (QPalette.ColorRole.HighlightedText, chosen.selection_text)):
+                                 (QPalette.ColorRole.HighlightedText, chosen.selection_text),
+                                 # The native style's accent marks (the Help page marker, a
+                                 # radio dot) take the theme's, not the desktop's (polish batch 8, D8).
+                                 (QPalette.ColorRole.Accent, theme_accent(chosen))):
                 native.setColor(role, QColor(colour))
             for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
                 native.setColor(QPalette.ColorGroup.Disabled, role, QColor(chosen.text_muted))

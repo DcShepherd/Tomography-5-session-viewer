@@ -168,10 +168,10 @@ class TagProjectStore:
                     try:
                         previous = self.current()
                     except (FileChanged, FileTooLarge) as exc:
-                        raise TagConflict("The project changed outside this window. Reload or Save As.") from exc
+                        raise TagConflict("The project changed outside this window. Reload or Save as.") from exc
                     actual = digest(previous) if previous is not None else None
                     if actual != expected_digest:
-                        raise TagConflict("The project changed outside this window. Reload or Save As.")
+                        raise TagConflict("The project changed outside this window. Reload or Save as.")
                     if previous is not None:
                         if self.validated_header is not None and self.validated_header[0] == actual:
                             _, old_id, old_revision = self.validated_header

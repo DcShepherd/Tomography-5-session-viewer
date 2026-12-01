@@ -5,6 +5,7 @@ import html
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 from tomography_session_browser.ui.widgets.dashboard_card import DASHBOARD_CARD_MARGINS, DASHBOARD_CARD_SPACING, DASHBOARD_HEADER_SPACING
+from tomography_session_browser.domain.display_names import EMPTY_CELL
 from tomography_session_browser.presentation.design_tokens import SPACE_XS
 from tomography_session_browser.ui.dashboard.constants import STATUS_TONES
 from tomography_session_browser.ui.theme import TIER_SUPPORTING, apply_tier
@@ -92,8 +93,9 @@ class CardBox(CardFrame):
 
 
 def format_dose(value: float | None) -> str:
+    """A dose for a table cell; a card says "Not recorded" itself (T12)."""
     if value is None:
-        return "n/a"
+        return EMPTY_CELL
     if abs(value) >= 100:
         return f"{value:.0f}"
     if abs(value) >= 10:
@@ -178,5 +180,5 @@ def show_name_prefix(note: ElidedLabel, prefix: str, *, heading: str, names: str
     """
 
     note.setText(f"{heading}: {prefix}…" if prefix else "")
-    note.setToolTip(f"The {names} leave out {prefix}, which every {member} here starts with." if prefix else "")
+    note.setToolTip(f"The {names} leave out {prefix}, which every {member} here starts with" if prefix else "")
     note.setVisible(bool(prefix))

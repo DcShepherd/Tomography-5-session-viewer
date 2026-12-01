@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from operator import attrgetter
 from typing import Any
-from tomography_session_browser.domain.display_names import count_phrase, format_overview_display_name
+from tomography_session_browser.domain.display_names import NOT_RECORDED, count_phrase, format_overview_display_name
 from tomography_session_browser.domain.models import (
     Atlas,
     BatchPosition,
@@ -18,17 +19,29 @@ from tomography_session_browser.domain.models import (
     SearchTile,
     TiltSeries,
 )
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.domain.status import RowStatus, parse_recorded_status
 from tomography_session_browser.presentation.empty_states import EmptyState, image_missing_state
-from tomography_session_browser.presentation.formatting import format_duration_compact, format_tilt_angle
+from tomography_session_browser.presentation.formatting import angle_range_text, format_tilt_angle
 from tomography_session_browser.services.entity_links import planned_exposures_for_batch_position
-from tomography_session_browser.services.timeline_service import build_acquisition_timeline
 
 
-STATUS_ROW_TYPES = (SearchMap, SearchTile, BatchPosition, TiltSeries)
+class FactFace(StrEnum):
+    """How a header fact reads: a measured readout (mono) or a count (the UI face)."""
 
-#: What an atlas's header says, after "Missing", when its image file is not there.
-ATLAS_IMAGE_MISSING_SUMMARY = "Image file not found"
+    READOUT = "readout"
+    COUNT = "count"
+
+
+@dataclass(frozen=True, slots=True)
+class HeaderFact:
+    """The one fact a viewer header shows after the title (R10).
+
+    A fact that the list row or Context already gives is not repeated here.
+    """
+
+    text: str
+    face: FactFace = FactFace.READOUT
 
 
 def missing_image_state(value: Any) -> EmptyState | None:
@@ -66,18 +79,20 @@ def title_for_item(value: Any) -> str:
     return kind.title(value) if kind is not None else str(value)
 
 
-def chips_for_item(value: Any) -> list[str]:
-    """The readouts a header shows after its status and the row's summary.
+def header_fact_for_item(value: Any) -> HeaderFact | None:
+    """The header's one fact, or ``None`` (D9 V2.1, rule R10).
 
-    The header already says what the row says (``ItemListStatus.summary``:
-    frames, tile coverage, acquisitions, the search map a tile is on), so a
-    chip here is only a fact the row does not carry. The pixel size is the
-    image badge's and Context's, never the header's. An overview, search map
-    or search tile has none: the row's summary says it all.
+    The header has no status: the list row's badge says it, and the one-row
+    selector when the list is collapsed (list column D1, Q2). The fact is one
+    the row, the frame ruler and Context do not carry: a tilt series' single
+    frame or unknown range (a known range is theirs, T15), a project stack's
+    range or frame count, and a batch position's tilt series count when it
+    differs from the plan. An overview, search map, search tile or atlas has
+    no fact.
     """
 
     kind = _kind(value)
-    return kind.chips(value) if kind is not None else []
+    return kind.fact(value) if kind is not None else None
 
 
 def summary_for_item(value: Any) -> str:
@@ -85,39 +100,55 @@ def summary_for_item(value: Any) -> str:
     return kind.summary(value) if kind is not None else ""
 
 
+def note_for_item(value: Any) -> str:
+    """A few words at the end of a row that has no status."""
+
+    kind = _kind(value)
+    return kind.note(value) if kind is not None else ""
+
+
+def has_overlays(value: Any) -> bool:
+    """Whether an item's image can have markers: all but a project stack's can."""
+
+    kind = _kind(value)
+    return kind is None or kind.overlays
+
+
+def has_list_status(value: Any) -> bool:
+    """Whether an item's row has a list status: all but a project stack's have one."""
+
+    kind = _kind(value)
+    return kind is None or kind.list_status
+
+
+def heading_kind_for_item(value: Any) -> str:
+    """The Context heading's kind for an item, or "" for the tab's own kind."""
+
+    kind = _kind(value)
+    return kind.heading if kind is not None else ""
+
+
+def item_kind_name(value: Any) -> str:
+    """What one item is, for the Context heading ("Batch position"), or "" for a scope or an unknown value."""
+
+    kind = _kind(value)
+    return (kind.heading or kind.singular.capitalize()) if kind is not None else ""
+
+
+def export_prefix_for_item(value: Any) -> str:
+    """The words before an exported image's name, or ""."""
+
+    kind = _kind(value)
+    return kind.export_prefix(value) if kind is not None else ""
+
+
 def status_label_for_item(value: Any) -> str:
     kind = _kind(value)
     return kind.status(value) if kind is not None else ""
 
 
-def tilt_range_chip(value: tuple[float, float] | None) -> str:
-    if value is None:
-        return "unknown"
-    lo, hi = value
-    return f"{format_tilt_angle(lo)} → {format_tilt_angle(hi)}"
-
-
-def tilt_step_chip(value: TiltSeries) -> str | None:
-    if value.tilt_range is None:
-        return None
-    # ``tilt_range`` spans the MDOC sections' angles, so divide by their count.
-    # ``tilt_count`` is the frames in the stack, fewer when it was truncated.
-    count = len(value.sections) or value.tilt_count or 0
-    if count <= 1:
-        return None
-    low, high = value.tilt_range
-    step = abs((high - low) / (count - 1))
-    if step <= 0:
-        return None
-    return f"{format_tilt_angle(step)} step"
-
-
-def tilt_duration_chip(value: TiltSeries) -> str | None:
-    segment = build_acquisition_timeline(value)
-    if segment is None:
-        return None
-    seconds = max((segment.end - segment.start).total_seconds(), 0)
-    return format_duration_compact(seconds)
+#: A tilt series' header fact when its range was not recorded.
+TILT_RANGE_UNKNOWN = "range unknown"
 
 
 # --- each type's texts --------------------------------------------------------
@@ -127,8 +158,8 @@ def _no_text(_value: Any) -> str:
     return ""
 
 
-def _no_chips(_value: Any) -> list[str]:
-    return []
+def _no_fact(_value: Any) -> HeaderFact | None:
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,9 +171,19 @@ class _ItemKind:
     singular: str
     title: Callable[[Any], str]
     summary: Callable[[Any], str] = _no_text
-    chips: Callable[[Any], list[str]] = _no_chips
+    fact: Callable[[Any], HeaderFact | None] = _no_fact
     #: The status a row shows when the tab has no status provider.
     status: Callable[[Any], str] = _no_text
+    #: The words at the end of a row that has no status.
+    note: Callable[[Any], str] = _no_text
+    #: Whether its image can have markers, so the Overlays control applies.
+    overlays: bool = True
+    #: Whether its row has a list status. A project's stack has none: no session says what was planned for it.
+    list_status: bool = True
+    #: The Context heading's kind when it is not the tab's own.
+    heading: str = ""
+    #: The words before an exported image's name, so it is not taken for the session's picture.
+    export_prefix: Callable[[Any], str] = _no_text
 
 
 def _atlas_status(value: Atlas) -> str:
@@ -153,10 +194,6 @@ def _atlas_status(value: Atlas) -> str:
         return RowStatus.AVAILABLE if image_path.exists() else RowStatus.MISSING
     except OSError:
         return RowStatus.MISSING
-
-
-def _atlas_chips(value: Atlas) -> list[str]:
-    return ["Missing", ATLAS_IMAGE_MISSING_SUMMARY] if _atlas_status(value) == RowStatus.MISSING else []
 
 
 def _overview_summary(value: Overview) -> str:
@@ -188,18 +225,18 @@ def _search_tile_status(value: SearchTile) -> str:
 
 
 def _batch_summary(value: BatchPosition) -> str:
-    status = value.status or "unknown"
+    status = value.status or NOT_RECORDED
     return f"{status} · {count_phrase(len(value.linked_tilt_series_ids), 'linked tilt series', 'linked tilt series')}"
 
 
-def _batch_chips(value: BatchPosition) -> list[str]:
-    # The recorded parser status is in the context panel; the header shows
-    # the shared row status instead (``ViewerHeader.update_header``).
-    chips = []
+def _batch_fact(value: BatchPosition) -> HeaderFact | None:
+    # The recorded parser status is in the context panel and the shared row
+    # status is on the list row. The one fact is a deviation: a tilt series
+    # count that differs from the plan.
     linked = len(value.linked_tilt_series_ids)
     if linked and linked != planned_exposures_for_batch_position(value):
-        chips.append(f"{linked} tilt series")
-    return chips
+        return HeaderFact(f"{linked} tilt series", FactFace.COUNT)
+    return None
 
 
 def _batch_status(value: BatchPosition) -> str:
@@ -218,26 +255,25 @@ def _batch_status(value: BatchPosition) -> str:
 def _tilt_summary(value: TiltSeries) -> str:
     tilt_count = value.tilt_count or len(value.sections)
     frames = count_phrase(tilt_count, "frame") if tilt_count else "unknown frames"
-    return f"{frames} · {tilt_range_chip(value.tilt_range) if value.tilt_range else 'range unknown'}"
+    return f"{frames} · {angle_range_text(value.tilt_range) if value.tilt_range else TILT_RANGE_UNKNOWN}"
 
 
-def _tilt_chips(value: TiltSeries) -> list[str]:
+def _tilt_fact(value: TiltSeries) -> HeaderFact | None:
+    """Only what the frame ruler cannot show (T15): one frame, or a range that is not known.
+
+    A known range is not repeated here: the ruler's end numbers are its axis,
+    and Context's Validation gives it with the step ("Observed range").
+    """
+
     frames = value.tilt_count or len(value.sections)
     if frames == 1:
-        # One frame has no step, range or duration: those chips read as
-        # measured ("-0.02° → -0.02°", "0s"). Say what it is, truthfully.
+        # One frame has no range: it would read as measured ("-0.02° to
+        # -0.02°"). Say what it is, truthfully.
         angle = value.tilt_range[0] if value.tilt_range else None
-        return [f"single frame at {format_tilt_angle(angle)}" if angle is not None else "single frame"]
-    chips = []
-    step = tilt_step_chip(value)
-    if step:
-        chips.append(step)
-    if value.tilt_range:
-        chips.append(tilt_range_chip(value.tilt_range))
-    duration = tilt_duration_chip(value)
-    if duration:
-        chips.append(duration)
-    return chips
+        return HeaderFact(f"single frame at {format_tilt_angle(angle)}" if angle is not None else "single frame")
+    if value.tilt_range is None:
+        return HeaderFact(TILT_RANGE_UNKNOWN)
+    return None
 
 
 def _tilt_status(value: TiltSeries) -> str:
@@ -246,9 +282,20 @@ def _tilt_status(value: TiltSeries) -> str:
     return RowStatus.AVAILABLE
 
 
+def _stack_note(value: ProjectStack) -> str:
+    return "" if value.has_angles else "No angles"
+
+
+def _stack_fact(value: ProjectStack) -> HeaderFact:
+    angles = value.angles
+    if not angles:
+        return HeaderFact(count_phrase(value.frame_count, "frame"))
+    return HeaderFact(angle_range_text((min(angles), max(angles))))
+
+
 _KINDS: dict[type, _ItemKind] = {
     # An atlas's row summary is its prepared contact-sheet context, not this.
-    Atlas: _ItemKind("ATLASES", "ATLAS", lambda value: "Atlas", chips=_atlas_chips, status=_atlas_status),
+    Atlas: _ItemKind("ATLASES", "ATLAS", lambda value: "Atlas", status=_atlas_status),
     Overview: _ItemKind("OVERVIEWS", "OVERVIEW", lambda value: format_overview_display_name(value.name),
                         summary=_overview_summary),
     SearchMap: _ItemKind("SEARCH MAPS", "SEARCH MAP", attrgetter("name"),
@@ -256,9 +303,12 @@ _KINDS: dict[type, _ItemKind] = {
     SearchTile: _ItemKind("SEARCH TILES", "SEARCH TILE", attrgetter("name"),
                           summary=_search_tile_summary, status=_search_tile_status),
     BatchPosition: _ItemKind("BATCH POSITIONS", "BATCH POSITION", lambda value: value.name or value.id,
-                             summary=_batch_summary, chips=_batch_chips, status=_batch_status),
+                             summary=_batch_summary, fact=_batch_fact, status=_batch_status),
     TiltSeries: _ItemKind("TILT SERIES", "TILT SERIES", attrgetter("name"),
-                          summary=_tilt_summary, chips=_tilt_chips, status=_tilt_status),
+                          summary=_tilt_summary, fact=_tilt_fact, status=_tilt_status),
+    ProjectStack: _ItemKind("TILT SERIES", "TILT SERIES", attrgetter("name"), fact=_stack_fact, note=_stack_note,
+                               overlays=False, list_status=False, heading="Project stack",
+                               export_prefix=attrgetter("source_name")),
 }
 
 

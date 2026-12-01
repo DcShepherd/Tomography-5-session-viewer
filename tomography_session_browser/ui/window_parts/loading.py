@@ -5,9 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 import time
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QSignalBlocker, QTimer
 from PySide6.QtWidgets import QDialog, QMainWindow
-from tomography_session_browser.domain.folder_type import FolderQuestion
+from tomography_session_browser.domain.folder_type import Question
 from tomography_session_browser.domain.identity import path_identity_key
 from tomography_session_browser.domain.models import Sample, Session
 from tomography_session_browser.domain.tomograms import ProcessingSource
@@ -21,15 +21,18 @@ from tomography_session_browser.presentation.prepared_session import PreparedSes
 from tomography_session_browser.presentation.project_tree import folded_session_for_sample
 from tomography_session_browser.presentation.scope_identity import scope_key
 from tomography_session_browser.presentation.tab_keys import TabKey
-from tomography_session_browser.presentation.tomogram_selection import AllTomograms, FolderTomograms, loaded_scope
+from tomography_session_browser.presentation.tomogram_selection import AllTomograms, FolderTomograms, loaded_scope, residual_group
 from tomography_session_browser.presentation.workspace import Scope, Workspace
 from tomography_session_browser.services.load_results import (
     LoadRequest, LoadIntent, LoadStage, LoadFailure, LoadOutcome, OutcomeKind, classify_failure,
 )
 from tomography_session_browser.services.session_intake import (
     DRAG_CHECK_BUDGET_S, DroppedFolder, SessionIntake, assess_paths, folder_typing, recheck_unchecked,
+    unanswered_reason,
 )
-from tomography_session_browser.services.settings_service import add_recent_session, keep_read_as, read_as_selections
+from tomography_session_browser.services.settings_service import (
+    add_recent_session, denoised_selections, keep_answer, read_as_selections, stack_choices,
+)
 from tomography_session_browser.ui.folder_type_dialog import ask_folder_type
 from tomography_session_browser.ui.folder_picker import normalise_session_folder_for_import
 from tomography_session_browser.ui.load_sessions_dialog import LoadSessionsDialog
@@ -58,7 +61,7 @@ class SessionLoading(QObject):
         self.batch: LoadBatch | None = None
         self.pending_receipt_batch: str | None = None
         #: The current batch's folders whose MRC files need the user's selection (rule 5), by request key.
-        self.questions: dict[str, FolderQuestion] = {}
+        self.questions: dict[str, Question] = {}
 
     def retire_candidate(self) -> None:
         if self.candidate is not None:
@@ -67,6 +70,7 @@ class SessionLoading(QObject):
 
     def retire_run(self) -> None:
         """Retire work and restore any partially published view once."""
+        self.parts.project_stacks.retire()
         self.retire_candidate()
         if self.rollback_view is not None:
             previous, self.rollback_view = self.rollback_view, None
@@ -155,6 +159,7 @@ class SessionLoading(QObject):
                 or self.parts.chrome.transient_focus):
             return
         self.pending_receipt_batch = None
+        QTimer.singleShot(0, self.window, self.parts.project_stacks.ask)
         result = batch.result
         surface = result_surface(result, has_sources=self.state.review.workspace.has_sources)
         if surface == ResultSurface.CANVAS:
@@ -200,7 +205,7 @@ class SessionLoading(QObject):
         batch = self.batch
         if batch is not None and batch.retry():
             self.ui.drop_receipt.set_running()
-            self.parts.loading.begin_loading("Retrying folders...")
+            self.parts.loading.begin_loading("Retrying folders…")
             self.parts.loading.start_next_session_load()
 
 
@@ -224,12 +229,32 @@ class SessionLoading(QObject):
             workspace = workspace.with_link_confirmations(review.snapshot.records)
         if workspace.alignment_confirmations != review.alignment_snapshot.records:
             workspace = workspace.with_alignment_confirmations(review.alignment_snapshot.records)
+        choices = stack_choices(self.state.review.settings)
+        if workspace.stack_choices != choices:
+            workspace = workspace.with_stack_choices(choices)
         self.state.review.workspace, self.state.review.scope = workspace, workspace.rebind_scope(scope)
         self.state.review.tomogram_review.retain_sources(workspace.processing_sources)
         # Processing folders and sessions (D16): a folder read again gets a new time.
         self.state.review.source_reads = self.state.review.source_reads.admitted(
             (*workspace.processing_sources, *workspace.sessions), datetime.now().astimezone())
         QTimer.singleShot(0, self.parts.link_review, self.parts.link_review.reload)
+
+
+    def publish_revision(self, workspace: Workspace) -> None:
+        """Show a revision of the loaded project in place: the same sources, with a user's decision applied."""
+        self.parts.viewers.capture_viewer_states()
+        self.state.review.workspace = workspace
+        self.state.review.scope = workspace.rebind_scope(self.state.review.scope)
+        self.parts.history.prune_history()
+        self.parts.dashboard_host.invalidate()
+        everything = self.state.review.scope is None and self.ui.tree.currentItem() is None
+        self.parts.scopes.populate_tree()
+        if everything:  # No row is current in All; the tree makes its first row current.
+            with QSignalBlocker(self.ui.tree):
+                self.ui.tree.setCurrentItem(None)
+        self.parts.viewers.render_viewer_tabs()
+        self.parts.dashboard.render_session_summary(defer_heavy_cards=False)
+        self.parts.context.refresh_context_header()
 
 
     def reset_workspace_views(self) -> None:
@@ -260,7 +285,7 @@ class SessionLoading(QObject):
         if not normalised_loads:
             self.parts.loading.finish_loading("No folders loaded", fade=False)
             return
-        self.parts.loading.begin_loading("Loading session...")
+        self.parts.loading.begin_loading("Loading session…")
         self.parts.loading.start_next_session_load()
 
 
@@ -277,8 +302,8 @@ class SessionLoading(QObject):
         self.parts.loading.set_loading_stage("discover")
         # "Folder 2 of 4 · name" for a batch (E7); the name alone for one folder.
         self.ui.loading_overlay.update_loading_message(
-            "Discovering files...", detail=folder_progress_detail(Path(path).name, batch.pass_position(attempt)))
-        self.parts.loading.set_loading_status("Discovering files...", force=True)
+            "Discovering files…", detail=folder_progress_detail(Path(path).name, batch.pass_position(attempt)))
+        self.parts.loading.set_loading_status("Discovering files…", force=True)
         # Build the profile on the main thread so the stall monitor can
         # share it with the worker's parsing run. The worker calls
         # ``record_stall`` indirectly via the monitor; the worker itself
@@ -291,7 +316,7 @@ class SessionLoading(QObject):
         previous = [source for source in (*self.state.review.workspace.sessions, *self.state.review.workspace.processing_sources)
                     if path_identity_key(source.path) == request.key] if request.intent == LoadIntent.RELOAD else []
         job = LoadJob(attempt, profile, batch.replaces_project(attempt), previous[0] if len(previous) == 1 else None,
-                      read_as_selections(self.state.review.settings))
+                      read_as_selections(self.state.review.settings), denoised_selections(self.state.review.settings))
         self.state.loading.load_thread_pool.start(session_load_task(job, self.state.loading.session_load_signals, self.state.loading.load_progress, LOGGER))
 
 
@@ -300,10 +325,11 @@ class SessionLoading(QObject):
         if batch is None or not self.accepts_job(job):
             return
         request = job.attempt.request
-        if isinstance(session, FolderQuestion):
-            # Nothing from the folder is published until the user selects (rule 5).
+        if isinstance(session, Question):
+            # Nothing from the folder is published until the user selects (rule 5, D3).
             self.questions[request.key] = session
-            batch.record(LoadOutcome(job.attempt, OutcomeKind.UNANSWERED, Path(request.path).name))
+            batch.record(LoadOutcome(job.attempt, OutcomeKind.UNANSWERED, Path(request.path).name,
+                                     note=unanswered_reason(session)))
             self.advance_load(job)
             return
         if not isinstance(session, (Session, ProcessingSource)):
@@ -391,24 +417,24 @@ class SessionLoading(QObject):
             self.parts.scopes.populate_tree()
         tab_labels = [TabKey.ATLAS, TabKey.OVERVIEW, TabKey.SEARCH_MAP, TabKey.SEARCH, TabKey.BATCH_POSITION, TabKey.TILT_SERIES, TabKey.TOMOGRAMS]
         steps: list[tuple[str, Callable[[], None]]] = [
-            ("Building project tree...", install),
+            ("Building project tree…", install),
             (
-                "Building session dashboard...",
+                "Building session dashboard…",
                 lambda: self.parts.dashboard.render_session_summary(animate_dashboard=request.animate, prepared=prepared),
             ),
             *[
                 (
-                    f"Building {label.lower()} browser...",
+                    f"Building {label.lower()} browser…",
                     lambda label=label: self.parts.viewers.render_viewer_tabs(prepared=prepared, labels=[label]),
                 )
                 for label in tab_labels
             ],
             (
-                "Finishing session dashboard...",
+                "Finishing session dashboard…",
                 lambda: self.parts.dashboard_host.flush(now=True, raise_on_error=True),
             ),
             (
-                "Finalising interface...",
+                "Finalising interface…",
                 lambda: self.parts.loading.finalise_loaded_session(
                     session, request.path, replace=loaded.job.replace, quiet=request.quiet, animate=request.animate
                 ),
@@ -455,7 +481,8 @@ class SessionLoading(QObject):
             return
         try:
             workspace, scope = source_candidate(self.state.review.workspace, session, loaded.job.replace,
-                                                self.state.review.project_display_names, self.state.review.scope)
+                                                self.state.review.project_display_names, self.state.review.scope,
+                                                stack_choices=stack_choices(self.state.review.settings))
         except Exception as exc:
             LOGGER.exception("Could not prepare candidate workspace")
             self.fail_job(loaded.job, exc, LoadStage.PREPARATION)
@@ -464,7 +491,7 @@ class SessionLoading(QObject):
         self.retire_candidate()
         self.candidate = candidate
 
-        self.parts.loading.set_loading_status("Building data model...", force=True)
+        self.parts.loading.set_loading_status("Building data model…", force=True)
         self.state.loading.load_thread_pool.start(
             ui_prepare_task(workspace, scope, self.state.loading.session_ui_prepare_signals, LOGGER, profile, context=candidate)
         )
@@ -501,7 +528,8 @@ class SessionLoading(QObject):
         if replace:
             clear_preview_cache()
         workspace, scope = source_candidate(self.state.review.workspace, session, replace,
-                                            self.state.review.project_display_names, self.state.review.scope)
+                                            self.state.review.project_display_names, self.state.review.scope,
+                                            stack_choices=stack_choices(self.state.review.settings))
         self.parts.loading.apply_workspace(workspace, scope)
         self.state.review.preserve_tree_root_context = True
         self.parts.loading.reset_workspace_views()
@@ -521,8 +549,10 @@ class SessionLoading(QObject):
         quiet: bool,
         animate: bool,
     ) -> None:
-        active_group = next((group for group in self.state.review.workspace.project_groups
-                             if group.processing_source is session or any(item is session for item in group.sessions)), None)
+        workspace = self.state.review.workspace
+        active_group = (residual_group(workspace, session.id) if isinstance(session, ProcessingSource) else
+                        next((group for group in workspace.project_groups
+                              if any(item is session for item in group.sessions)), None))
         folded_scope = self.state.review.scope
         if isinstance(folded_scope, AllTomograms | FolderTomograms):
             self.state.review.preserve_tree_root_context = True
@@ -579,11 +609,14 @@ class SessionLoading(QObject):
         self.parts.loading.finish_loading_after_repaint("Loading complete", fade=True)
 
     def ask_folder_types(self, batch: LoadBatch, profile: LoadingProfiler = NULL_PROFILE) -> None:
-        """Ask how to read each folder whose MRC files no record decides, then load those again.
+        """Ask about each folder that the pass held back, then load those again.
 
-        A selection is kept in the app's settings, by folder (owner D8 a); "Do
-        not load" keeps nothing and skips the folder with that reason. The
-        selected folders load again in this batch, as a pass of their own.
+        A folder whose MRC files no record decides asks how to read them; a
+        Warp project with two denoised folders asks which one it shows (D3).
+        One pop-up for each, numbered in one queue. A selection is kept in the
+        app's settings, by folder or project (owner D8 a); "Do not load" keeps
+        nothing and skips the folder with that reason. The selected folders
+        load again in this batch, as a pass of their own.
         """
 
         if self.closed or self.batch is not batch or batch.running:
@@ -599,7 +632,7 @@ class SessionLoading(QObject):
             if selection is None or question is None:
                 batch.skip(key, NOT_LOADED_BY_SELECTION)
                 continue
-            keep_read_as(settings, question.path, selection)
+            keep_answer(settings, question.path, selection)
             selected.append(key)
         if selected:
             self.state.review.save_settings(settings)
@@ -687,7 +720,7 @@ class SessionLoading(QObject):
 
     def finish_loading_after_repaint(self, message: str, *, fade: bool = True) -> None:
         self.parts.loading.set_loading_stage("finish")
-        self.parts.loading.set_loading_status("Finalising interface...", force=True)
+        self.parts.loading.set_loading_status("Finalising interface…", force=True)
         self.window.update()
         self.ui.loading_overlay.update()
 

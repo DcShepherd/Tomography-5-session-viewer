@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 
-from PySide6.QtCore import QElapsedTimer, QSize, Qt, QTimer
+from PySide6.QtCore import QElapsedTimer, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QMenu, QToolButton, QWidgetAction
 from PySide6.QtWidgets import (
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from tomography_session_browser.domain.display_names import count_phrase
 from tomography_session_browser.presentation.design_tokens import SPACE_M, SPACE_S
 from tomography_session_browser.presentation.project_tree import PROJECT_BADGE_MEANINGS, ProjectTreeGroup
+from tomography_session_browser.ui.widgets.focus_ring import OWN_RING_PROPERTY
 from tomography_session_browser.ui.list_decorations import is_project_badge
 from tomography_session_browser.ui.motion import ItemHoverAnimator
 from tomography_session_browser.presentation.project_folders import UserGroup, UserHeading, arrange
@@ -43,7 +44,11 @@ from tomography_session_browser.ui.project_tree.widgets import (
 from tomography_session_browser.ui.widgets.project_badge_legend import ProjectBadgeLegend
 from tomography_session_browser.ui.widgets.link_button import link_button
 from tomography_session_browser.ui.widgets.session_drop import ProjectDropHint, announce_politely
-from tomography_session_browser.ui.filter_key import with_filter_key
+from tomography_session_browser.ui.filter_key import FILTER_KEY
+from tomography_session_browser.ui.shortcut_text import with_key
+from tomography_session_browser.presentation.design_tokens import CONTROL_HEIGHT, ICON_STANDARD
+from tomography_session_browser.ui.icons import icon_size, set_themed_icon
+from tomography_session_browser.ui.widgets.field import style_field
 
 #: Qt's QWIDGETSIZE_MAX: "no maximum" for a widget's size.
 _QWIDGETSIZE_MAX = (1 << 24) - 1
@@ -87,7 +92,12 @@ class ProjectTreePanel:
         heading = header("PROJECT", panel, self.count)
         layout.addWidget(heading)
         self.legend_button = QToolButton(heading)
-        self.legend_button.setText("?")
+        # A drawn help icon in a 28 px square target (polish batch 6, E10); it was a typed "?" 26 x 22.
+        set_themed_icon(self.legend_button, "help")
+        self.legend_button.setIconSize(icon_size(ICON_STANDARD))
+        self.legend_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.legend_button.setAutoRaise(True)
+        self.legend_button.setFixedSize(CONTROL_HEIGHT, CONTROL_HEIGHT)
         self.legend_button.setAccessibleName("Project badge legend")
         self.legend_button.setToolTip("Explain project badges")
         self.legend_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -96,10 +106,10 @@ class ProjectTreePanel:
 
         self.filter = QLineEdit()
         self.filter.setObjectName("treeSearch")
-        self.filter.setPlaceholderText("Filter project...")
+        self.filter.setPlaceholderText("Filter project")
         self.filter.setAccessibleName("Filter project")
-        self.filter.setClearButtonEnabled(True)
-        self.filter.setToolTip(with_filter_key("Filter project groups, sessions, samples, and acquisition items"))
+        style_field(self.filter, search=True)
+        self.filter.setToolTip(with_key("Filter project groups, sessions, samples, and acquisition items", FILTER_KEY))
         self._clear_filter_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.filter)
         self._clear_filter_shortcut.setProperty("helpBindingId", "project.filter.clear")
         self._clear_filter_shortcut.setWhatsThis("Clear the project filter")
@@ -158,7 +168,11 @@ class ProjectTreePanel:
         tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         tree.setAlternatingRowColors(False)
         tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        tree.setAllColumnsShowFocus(True)
+        # Off: with it on, ``QTreeView.drawRow`` drew the native style's
+        # white-and-black focus frame over the current row. The delegate
+        # paints the themed ring instead (polish plan batch 1).
+        tree.setAllColumnsShowFocus(False)
+        tree.setProperty(OWN_RING_PROPERTY, True)
         tree_delegate = ProjectTreeDelegate(tree)
         tree_delegate.hover_animator = ItemHoverAnimator(tree)
         # No selection glide here: every project row prepares and publishes a
@@ -172,7 +186,7 @@ class ProjectTreePanel:
         tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         tree.header().setMinimumSectionSize(44)
-        tree.setIconSize(QSize(18, 18))
+        tree.setIconSize(icon_size(ICON_STANDARD))
         # With nothing loaded the tree holds only recent sessions, if any, and
         # shrinks to them; the drop invitation takes the rest of the panel.
         tree.itemExpanded.connect(lambda _item: self.sync_empty_state())

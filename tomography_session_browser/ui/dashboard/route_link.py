@@ -33,7 +33,6 @@ class RouteLink(QFrame):
         self.setProperty("live", live)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, live)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus if live else Qt.FocusPolicy.NoFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor if live else Qt.CursorShape.ArrowCursor)
         self.setAccessibleName(name)
         self.setAccessibleDescription(f"{description} Press Enter or Space to open." if live else description)
 

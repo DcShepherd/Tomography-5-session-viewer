@@ -9,7 +9,7 @@ import time
 
 from tomography_session_browser.domain.coerce import as_str
 from tomography_session_browser.domain.markers import (
-    ImageMarker,
+    AtlasLodRole, ImageMarker,
     MarkerType,
 )
 from tomography_session_browser.domain.models import (
@@ -275,9 +275,9 @@ def atlas_lod_marker_set(
     for marker in base:
         if marker.marker_type == MarkerType.SEARCH_MAP:
             marker.metadata["atlas_lod_role"] = (
-                "search_map_tile"
+                AtlasLodRole.SEARCH_MAP_TILE
                 if marker.metadata.get("tile_index") is not None
-                else "search_map_footprint"
+                else AtlasLodRole.SEARCH_MAP_FOOTPRINT
             )
             continue
         if marker.marker_type != MarkerType.BATCH_POSITION:
@@ -314,7 +314,7 @@ def atlas_lod_marker_set(
         )
         marker.metadata.update(
             {
-                "atlas_lod_role": "batch_position",
+                "atlas_lod_role": AtlasLodRole.BATCH_POSITION,
                 "batch_position_id": batch.id,
                 "batch_position_label": marker.label,
                 "status_counts": {
@@ -341,7 +341,7 @@ def atlas_lod_marker_set(
     for marker in base:
         if (
             marker.marker_type == MarkerType.SEARCH_MAP
-            and marker.metadata.get("atlas_lod_role") == "search_map_tile"
+            and marker.metadata.get("atlas_lod_role") == AtlasLodRole.SEARCH_MAP_TILE
             and marker.linked_object_id
         ):
             tiles_by_search_map.setdefault(marker.linked_object_id, []).append(marker)
@@ -365,7 +365,7 @@ def atlas_lod_marker_set(
                 tooltip=f"Search map footprint: {source.metadata.get('item_name') or search_map_id}",
                 metadata={
                     "image_size": frame.image_size,
-                    "atlas_lod_role": "search_map_footprint",
+                    "atlas_lod_role": AtlasLodRole.SEARCH_MAP_FOOTPRINT,
                     "item_name": source.metadata.get("item_name"),
                 },
             )
@@ -383,7 +383,7 @@ def atlas_lod_marker_set(
         for marker in generated:
             if marker.marker_type not in {MarkerType.EXPOSURE_AREA, MarkerType.CAMERA_FOV}:
                 continue
-            marker.metadata["atlas_lod_role"] = "per_exposure"
+            marker.metadata["atlas_lod_role"] = AtlasLodRole.PER_EXPOSURE
             detail_markers.append(marker)
 
     explicitly_linked = {
@@ -417,7 +417,7 @@ def atlas_lod_marker_set(
         )
         marker.metadata.update(
             {
-                "atlas_lod_role": "unattributed",
+                "atlas_lod_role": AtlasLodRole.UNATTRIBUTED,
                 "navigation_enabled": False,
                 "navigation_explanation": "No confident batch-position link.",
             }

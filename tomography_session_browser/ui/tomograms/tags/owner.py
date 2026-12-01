@@ -125,7 +125,7 @@ class TagOwner(QWidget):
             elif session.reason:
                 warning = session.reason
             if session and session.suspended:
-                warning = "Save As is pending. Use Cancel Save As in More to resume edits here."
+                warning = "Save as is pending. Use Cancel save as in More to resume edits here."
             issue = self.projects.issues.get(folder_key, "")
             if issue and folder_key not in self.projects.failed_bindings and issue not in warning:
                 warning = "\n".join(filter(None, (warning, issue)))
@@ -206,7 +206,7 @@ class TagOwner(QWidget):
             choices = tuple(ItemChoice(ProjectKey.at(s.store.path, s.project), str(s.store.path)) for s in sessions)
             answer = message_sheet.choose_item(self.tab, MessageContent("Tag project for this folder",
                 "Choose where this folder's tags will be saved. Source files stay unchanged."),
-                (*choices, ItemChoice(ProjectRoute.CREATE, "Create a new project…")), label="Project file")
+                (*choices, ItemChoice(ProjectRoute.CREATE, "Create a new project")), label="Project file")
             if not isinstance(answer, ItemAccepted) or target != self.target():
                 return False
             chosen = next((s for s in sessions if s.project and ProjectKey.at(s.store.path, s.project) == answer.item_id), None)
@@ -314,18 +314,18 @@ class TagOwner(QWidget):
             label.setToolTip(str(target.session.store.path))
             label.setEnabled(False)
             menu.addSeparator()
-        menu.addAction("Add a note…", self.panel.open_note).setEnabled(self.editable())
+        menu.addAction("Add a note", self.panel.open_note).setEnabled(self.editable())
         menu.addSeparator()
-        menu.addAction("Create project…", lambda: self.project_dialog(create=True)).setEnabled(target is not None and not loading)
-        menu.addAction("Open project…", self.project_dialog).setEnabled(target is not None and not loading)
-        menu.addAction("Save As…", self.save_as).setEnabled(bool(target and target.session and target.session.project))
-        menu.addAction("Cancel Save As", self.cancel_save_as).setEnabled(bool(target and target.session and target.session.suspended))
-        menu.addAction("Reload project…", self.reload)
+        menu.addAction("Create project", lambda: self.project_dialog(create=True)).setEnabled(target is not None and not loading)
+        menu.addAction("Open project", self.project_dialog).setEnabled(target is not None and not loading)
+        menu.addAction("Save as", self.save_as).setEnabled(bool(target and target.session and target.session.project))
+        menu.addAction("Cancel save as", self.cancel_save_as).setEnabled(bool(target and target.session and target.session.suspended))
+        menu.addAction("Reload project", self.reload)
         menu.addAction("Restore from backup", self.restore_backup).setEnabled(bool(target and target.session and target.session.status == ProjectStatus.MISSING and target.session.has_backup))
         menu.addAction("Unbind this folder", self.unbind).setEnabled(target is not None and not loading)
         menu.addSeparator()
-        menu.addAction("Manage tags…", self.manage).setEnabled(self.editable())
-        menu.addAction("Export tags as CSV…", self.export).setEnabled(bool(target and target.session and target.session.project))
+        menu.addAction("Manage tags", self.manage).setEnabled(self.editable())
+        menu.addAction("Export tags as CSV", self.export).setEnabled(bool(target and target.session and target.session.project))
         menu.addAction("Retry saving", self.retry)
         menu.exec(self.panel.more.mapToGlobal(self.panel.more.rect().bottomLeft()))
 
@@ -401,7 +401,7 @@ class TagOwner(QWidget):
         # The dialog and its sheets are modal: the project can change while they are open.
         reason = self.save_as_blocked(session)
         if not reason and (session.project is None or session.suspended or self.projects.sessions.get(session.store.identity) is not session):
-            reason = "The project changed. Choose Save As again."
+            reason = "The project changed. Choose Save as again."
         if reason:
             self.tab.status.message.setText(reason)
             return
@@ -413,9 +413,9 @@ class TagOwner(QWidget):
 
     def save_as_blocked(self, session: TagSession) -> str:
         if self.capture_links.busy(session) or session in self.projects.binding_tasks or (not session.dirty and any(s is session for _, s in self.projects.pending_bindings.values())):
-            return "Resolve this project's pending captures and folder binding before Save As."
+            return "Resolve this project's pending captures and folder binding before Save as."
         if session.writer and not session.writer.flush(0):
-            return "The project is still saving. Try Save As when it finishes."
+            return "The project is still saving. Try Save as when it finishes."
         return ""
 
     def save_project_as(self, key: ProjectKey) -> None:
@@ -447,9 +447,9 @@ class TagOwner(QWidget):
                 continue
             item = menu.addMenu(str(session.store.path))
             item.addAction("Retry saving", lambda _, s=session: (s.save(), self.changed())).setEnabled(session.editable)
-            item.addAction("Save As…", lambda _, s=session: self.save_as(s)).setEnabled(session.project is not None)
+            item.addAction("Save as", lambda _, s=session: self.save_as(s)).setEnabled(session.project is not None)
             item.addAction("Retry folder bindings", self.retry)
-            item.addAction("Reload and discard edits…", lambda _, s=session: self.recovery_reload(s))
+            item.addAction("Reload and discard edits", lambda _, s=session: self.recovery_reload(s))
         menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     def recovery_reload(self, session) -> None:

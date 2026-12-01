@@ -7,18 +7,20 @@ colour alone, says the state.
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
 from tomography_session_browser.ui.motion.preferences import motion_enabled
 from tomography_session_browser.ui.motion.colors import css_colour
 from tomography_session_browser.ui.motion.tokens import DURATION_MICRO_MS
 from tomography_session_browser.ui.theme import current_palette
+from tomography_session_browser.presentation.design_tokens import FOCUS_RING_GAP, FOCUS_RING_WIDTH
+from tomography_session_browser.ui.widgets.focus_ring import OWN_RING_PROPERTY, ring_colour, ring_path
 from tomography_session_browser.ui.widgets.keyboard_focus import keyboard_focus_reason
 
 TRACK_WIDTH, TRACK_HEIGHT, KNOB = 32, 18, 14
-#: Room around the track for the keyboard focus ring.
-RING = 3
+#: Room around the track for the keyboard focus ring: its gap and width.
+RING = FOCUS_RING_GAP + FOCUS_RING_WIDTH
 
 
 def mix(start: QColor, end: QColor, amount: float) -> QColor:
@@ -28,9 +30,9 @@ def mix(start: QColor, end: QColor, amount: float) -> QColor:
 class Switch(QAbstractButton):
     def __init__(self, parent: QWidget | None = None, *, name: str = "") -> None:
         super().__init__(parent)
+        self.setProperty(OWN_RING_PROPERTY, True)  # Round the track, not the widget.
         self.setCheckable(True)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         if name:
             self.setAccessibleName(name)
@@ -90,10 +92,8 @@ class Switch(QAbstractButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         track = QRectF(RING, (self.height() - TRACK_HEIGHT) / 2, TRACK_WIDTH, TRACK_HEIGHT)
         if self.keyboard_focus and self.hasFocus():
-            painter.setPen(QPen(QColor(palette.accent), 1.5))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            ring = track.adjusted(-2, -2, 2, 2)
-            painter.drawRoundedRect(ring, ring.height() / 2, ring.height() / 2)
+            # The app's ring, round the track rather than the widget (batch 3).
+            painter.fillPath(ring_path(track, TRACK_HEIGHT / 2), ring_colour(self))
         position = self.knob_position()
         fill = mix(QColor(palette.control_border), QColor(palette.accent), position)
         if self.isDown():

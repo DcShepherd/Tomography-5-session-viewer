@@ -18,30 +18,25 @@ QFrame#tomogramTagsPopup, QFrame#tomogramTagFilterChoices {{ background: {panel}
 QLabel#tomogramTagEntryError {{ color: {chart_red}; font-size: {type_caption}pt; }}
 QPushButton#tomogramTagCount {{ background: transparent; border: 1px solid transparent; padding: 0 4px; text-align: right; }}
 QPushButton#tomogramTagCount:hover {{ color: {link_text}; background: {surface_hi}; }}
-QPushButton#tomogramTagCount:focus {{ border-color: {accent}; }}
 QFrame#captureRow {{ background: {panel}; border-bottom: 1px solid {border}; }}
 QFrame#captureRow:hover {{ background: {surface_hi}; }}
 QFrame#captureRow QPushButton {{ background: transparent; border: none; padding: 0; text-align: left; color: {text}; }}
 QFrame#captureRow QPushButton:hover {{ color: {link_text}; }}
-QFrame#captureRow QPushButton:focus {{ border: 1px solid {accent}; }}
 QFrame#captureRow QLabel {{ color: {text_muted}; font-size: {type_caption}pt; }}
 QFrame#captureRow QLabel#movieRowName {{ color: {text}; font-size: {type_body}pt; }}
 QFrame#captureRow QPushButton:disabled {{ color: {text_muted}; }}
 QFrame#captureRow QToolButton {{ background: transparent; border: none; padding: 2px; }}
 QFrame#captureRow QToolButton:hover {{ background: {surface_hi}; }}
-QFrame#captureRow QToolButton:focus {{ border: 1px solid {accent}; }}
 QFrame#captureRecovery {{ background: {surface}; border-left: 2px solid {chart_amber}; }}
 QFrame#captureRecovery QPushButton {{ background: transparent; border: none; color: {link_text}; }}
-QFrame#captureRecovery QPushButton:focus {{ border: 1px solid {accent}; }}
 QComboBox#tomogramSort, QComboBox#tagCountSelector {{
     background: {surface};
     color: {text};
     border: 1px solid {border};
-    border-radius: {radius_control}px;
-    padding: 6px 10px;
-    min-height: 24px;
+    border-radius: {radius_field}px;
+    padding: 0 10px;
+    min-height: {control_inner}px;
 }}
-QComboBox#tomogramSort:focus, QComboBox#tagCountSelector:focus {{ border-color: {accent}; }}
 QComboBox#tomogramSort::drop-down, QComboBox#tagCountSelector::drop-down {{ border: none; background: transparent; width: 20px; }}
 /* ---------------------------------------------------------------------
    The title and Linked strip share viewer styles. At compact widths the
@@ -55,23 +50,9 @@ QComboBox#tomogramTitleSelector {{
     font-weight: 600;
     padding-left: 0;
 }}
-QComboBox#tomogramTitleSelector:focus {{
-    border-color: {accent};
-}}
-/* Viewer and list part at a hairline; the handle keeps a 7 px drag area. */
-QSplitter#tomogramSplitter::handle:horizontal {{
-    width: 1px;
-    border-left: 3px solid transparent;
-    border-right: 3px solid transparent;
-    background: {border};
-    background-clip: padding;
-}}
-QSplitter#tomogramSplitter::handle:horizontal:hover {{
-    background: {accent};
-}}
 /* Three named filters must fit together in the normal review column. */
 QWidget#tomogramList QToolButton#segmentButton {{
-    padding: 2px 4px;
+    padding: 0 2px;
 }}
 
 /* ---------------------------------------------------------------------
@@ -92,7 +73,6 @@ QWidget#tomogramCorner QSpinBox {{
     color: {canvas_text_strong};
     border: 1px solid {canvas_border_strong};
 }}
-QWidget#tomogramCorner QSpinBox:focus {{ border-color: {canvas_accent}; }}
 QWidget#tomogramStage QSplitter::handle {{
     background: {canvas_border};
 }}
@@ -107,8 +87,8 @@ QWidget#tomogramCanvasToolbar QPushButton {{
     color: {canvas_text_muted};
     border: 1px solid transparent;
     border-radius: {radius_control}px;
-    padding: 4px 8px;
-    min-height: 20px;
+    padding: 0 8px;
+    min-height: {control_inner}px;
 }}
 QWidget#tomogramCanvasToolbar QPushButton:hover {{
     background: {canvas_surface_alt};
@@ -119,26 +99,20 @@ QWidget#tomogramCanvasToolbar QPushButton:checked {{
     border-color: {canvas_accent_line};
     color: {canvas_text_strong};
 }}
-QWidget#tomogramCanvasToolbar QPushButton:focus {{
-    border-color: {canvas_accent};
-    color: {canvas_text_strong};
-}}
 QWidget#tomogramCanvasToolbar QPushButton#tomogramZoomValue {{
     color: {canvas_text_strong};
-}}
-QPushButton#tomogramZoomValue:focus {{
-    color: {canvas_text_strong};
-    border-color: {canvas_accent};
 }}
 QWidget#tomogramCanvasToolbar QPushButton:disabled {{
     color: {canvas_text_muted};
 }}
+/* A 28 px square: 26 px of content inside a 1 px border. */
 QPushButton#tomogramIconButton {{
-    min-width: 20px;
-    padding: 4px 4px;
+    min-width: {control_inner}px;
+    padding: 0;
 }}
-QPushButton#tomogramIconButton:focus {{
-    border-color: {canvas_accent};
+/* "More" and its chevron: a word, so it takes text padding (polish batch 5). */
+QPushButton#tomogramIconButton[textual="true"] {{
+    padding: 0 8px;
 }}
 QLabel#tomogramToolbarLabel {{
     color: {canvas_text_muted};
@@ -156,13 +130,7 @@ QWidget#tomogramPlaneBand QSpinBox {{
     padding: 2px 6px;
     min-width: 0;
 }}
-QWidget#tomogramCanvasToolbar QComboBox:focus,
-QWidget#tomogramCanvasToolbar QSpinBox:focus,
-QWidget#tomogramPlaneBand QComboBox:focus,
-QWidget#tomogramPlaneBand QSpinBox:focus {{
-    border-color: {canvas_accent};
-}}
-/* Every toolbar control is a 24 px cell in a bordered 28 px group, so the
+/* Every toolbar control is a 28 px cell in a bordered 32 px group, so the
    Slices and zoom steppers match. Hairlines part cells; groups need no
    dividers. Two-ID selectors outrank the toolbar-wide control rules. */
 QFrame#tomogramToolGroup {{
@@ -174,17 +142,17 @@ QFrame#tomogramToolHair {{
     background: {canvas_border};
     border: 0;
 }}
-/* QSS sizes replace sizes set in code, so the 24 px cell is set here:
-   22 px of content inside a 1 px border. */
+/* QSS sizes replace sizes set in code, so the 28 px cell is set here:
+   26 px of content inside a 1 px border. */
 QWidget#tomogramCanvasToolbar QFrame#tomogramToolGroup QPushButton {{
     padding: 0 6px;
-    min-height: 22px;
-    max-height: 22px;
+    min-height: {control_inner}px;
+    max-height: {control_inner}px;
 }}
 QWidget#tomogramCanvasToolbar QFrame#tomogramToolGroup QPushButton#tomogramIconButton {{
     padding: 0;
-    min-width: 22px;
-    max-width: 22px;
+    min-width: {control_inner}px;
+    max-width: {control_inner}px;
 }}
 QWidget#tomogramCanvasToolbar QFrame#tomogramToolGroup QPushButton:checked {{
     border-color: transparent;
@@ -194,17 +162,6 @@ QWidget#tomogramCanvasToolbar QFrame#tomogramToolGroup QSpinBox {{
     background: transparent;
     border: 1px solid transparent;
     padding: 0 4px;
-}}
-QWidget#tomogramCanvasToolbar QFrame#tomogramToolGroup QPushButton:focus,
-QWidget#tomogramCanvasToolbar QFrame#tomogramToolGroup QComboBox:focus,
-QWidget#tomogramCanvasToolbar QFrame#tomogramToolGroup QSpinBox:focus {{
-    border-color: {canvas_accent};
-}}
-QWidget#tomogramPlaneBand {{
-    background: {canvas_background};
-    border-top: 1px solid {canvas_border};
-    border-bottom-left-radius: {radius_card}px;
-    border-bottom-right-radius: {radius_card}px;
 }}
 QWidget#tomogramPlaneBand QLabel {{
     color: {canvas_text};
@@ -282,27 +239,21 @@ QPushButton#tomogramRate {{
 QPushButton#tomogramRate:hover {{
     background: {canvas_surface_alt};
 }}
-QPushButton#tomogramRate:focus {{
-    border-color: {canvas_accent};
-}}
 QPushButton#tomogramPlay {{
     background: transparent;
     color: {canvas_text};
     border: 1px solid {canvas_border_strong};
     border-radius: 14px; /* pill */
-    min-width: 26px;
-    max-width: 26px;
-    min-height: 26px;
-    max-height: 26px;
+    min-width: {control_inner}px;
+    max-width: {control_inner}px;
+    min-height: {control_inner}px;
+    max-height: {control_inner}px;
     padding: 0;
 }}
 QPushButton#tomogramPlay:hover {{
     background: {canvas_surface_alt};
 }}
 QPushButton#tomogramPlay[playing="true"] {{
-    border-color: {canvas_accent};
-}}
-QPushButton#tomogramPlay:focus {{
     border-color: {canvas_accent};
 }}
 /* The pixel-size prompt: canvas chrome with an amber edge, above the band. */
@@ -349,13 +300,6 @@ QFrame#tomogramPixelPrompt QPushButton#tomogramPromptPrimary {{
 QFrame#tomogramPixelPrompt QPushButton#tomogramPromptOutline {{
     border-color: {canvas_accent};
 }}
-QFrame#tomogramPixelPrompt QPushButton:focus,
-QFrame#tomogramPixelPrompt QPushButton#tomogramPromptSuggestion:focus,
-QFrame#tomogramPixelPrompt QPushButton#tomogramPromptOutline:focus,
-QFrame#tomogramPixelPrompt QPushButton#tomogramPromptPrimary:focus,
-QFrame#tomogramPixelPrompt QDoubleSpinBox:focus {{
-    border: 1px solid {canvas_text_strong};
-}}
 /* After a bulk Apply: one canvas-chrome line with the value, the count and Undo. */
 QFrame#tomogramPixelApplied {{
     background: {canvas_surface};
@@ -377,9 +321,6 @@ QPushButton#tomogramAppliedUndo {{
 }}
 QPushButton#tomogramAppliedUndo:hover {{
     background: {canvas_surface_alt};
-}}
-QPushButton#tomogramAppliedUndo:focus {{
-    border-color: {canvas_text_strong};
 }}
 QFrame#tagChangeNotice {{
     background: {surface_hi};
@@ -405,9 +346,6 @@ QDialog#bulkPixelDialog QDoubleSpinBox {{
     selection-background-color: {accent_soft};
     selection-color: {text_strong};
 }}
-QDialog#bulkPixelDialog QDoubleSpinBox:focus {{
-    border-color: {accent};
-}}
 QDialog#bulkPixelDialog QDoubleSpinBox:disabled {{
     background: transparent;
     border-color: {border};
@@ -421,9 +359,6 @@ QPushButton#bulkPixelOutline {{
 QPushButton#bulkPixelOutline:hover {{
     background: {surface_hi};
 }}
-QPushButton#bulkPixelOutline:focus {{
-    border: 2px solid {accent};
-}}
 QPushButton#bulkPixelOutline:disabled {{
     background: transparent;
     border-color: {border};
@@ -433,11 +368,8 @@ QToolButton#tomogramInsetClose {{
     background: {canvas_surface};
     color: {canvas_text};
     border: 1px solid {canvas_border_strong};
-    border-radius: {radius_control}px;
+    border-radius: {radius_badge}px;
     padding: 0;
-}}
-QToolButton#tomogramInsetClose:focus {{
-    border: 2px solid {canvas_accent};
 }}
 QToolButton#tomogramInsetClose:hover {{
     background: {canvas_accent_soft};
@@ -450,9 +382,6 @@ QPushButton#tomogramQuiet {{
 }}
 QPushButton#tomogramQuiet:hover {{
     background: {surface_hi};
-}}
-QPushButton#tomogramQuiet:focus {{
-    border-color: {accent};
 }}
 QLabel#tomogramFeedback {{
     color: {text_muted};
@@ -513,14 +442,11 @@ QWidget#tomogramCornerPicker {{
 QToolButton#tomogramCornerCell {{
     background: transparent;
     border: 1px dashed {border_strong};
-    border-radius: {radius_control}px;
+    border-radius: {radius_badge}px;
 }}
 QToolButton#tomogramCornerCell:checked {{
     background: {accent_soft};
     border: 1px solid {accent};
-}}
-QToolButton#tomogramCornerCell:focus {{
-    border: 2px solid {accent};
 }}
 QLabel#tomogramCaptureName {{
     color: {text_strong};
@@ -531,16 +457,13 @@ QToolButton#tomogramKeyHint {{
     color: {text_muted};
     border: 1px solid {border_strong};
     border-bottom-width: 2px;
-    border-radius: {radius_control}px;
+    border-radius: {radius_badge}px;
     padding: 0 5px;
     font-size: {type_caption}pt;
 }}
 QToolButton#tomogramKeyHint:hover {{
     color: {text};
     border-color: {control_border};
-}}
-QToolButton#tomogramKeyHint:focus {{
-    border-color: {accent};
 }}
 /* Show in folder after a snapshot: a link no taller than the status text, so
    showing it never changes the row height or moves the canvas. */
@@ -554,9 +477,6 @@ QToolButton#tomogramFeedbackLink {{
 QToolButton#tomogramFeedbackLink:hover {{
     color: {link_text_hover};
     text-decoration: underline;
-}}
-QToolButton#tomogramFeedbackLink:focus {{
-    border-color: {link_text};
 }}
 QFrame#tomogramKeyboardTip {{
     background: {surface_hi};

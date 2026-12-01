@@ -4,6 +4,10 @@ The first rule that applies wins: a verified Warp project; an extended header
 (a tilt series); a header that records a volume; Warp's tomogram name (a
 tomogram); otherwise, for a file with more than one section, the user's
 selection. A file with one section keeps the acquisition rule.
+
+A verified Warp project whose two denoised folders both hold tomograms is
+asked about in the same queue (``DenoisedQuestion``, Warp format review D3,
+21 November 2026).
 """
 from __future__ import annotations
 
@@ -48,3 +52,50 @@ class FolderQuestion:
 
     path: Path
     files: tuple[UndecidedFile, ...]
+
+
+class WarpDenoised(StrEnum):
+    """A folder of a Warp project's denoised tomograms, inside the project.
+
+    When both hold a volume with Warp's tomogram name, the user selects one
+    (Warp format review D3, 21 November 2026). The selection is kept in the
+    app's settings by project, never in the project.
+    """
+
+    #: Noise2Map run from the project root.
+    ROOT = "denoised"
+    #: WarpTools ``ts_apply_denoiser`` (v2.0.0dev37 and later).
+    TILT_SERIES = "warp_tiltseries/denoised"
+
+
+@dataclass(frozen=True, slots=True)
+class DenoisedFolder:
+    """One folder of a Warp project's denoised tomograms, as its names and dates give it."""
+
+    #: The folder inside the project.
+    relative: WarpDenoised
+    #: The volume files that the folder would load (Noise2Map half maps are not loaded).
+    volumes: int
+    #: The pixel sizes in the volumes' Warp names, in Ångström, smallest first.
+    pixel_sizes: tuple[float, ...]
+    #: The modification time of the newest of those volumes (POSIX seconds), or None.
+    newest: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class DenoisedQuestion:
+    """A Warp project whose two denoised folders both hold tomograms (Warp format review D3).
+
+    The user selects the folder that the app shows as Denoised. The app keeps
+    the selection in its settings by project, never in the project.
+    """
+
+    path: Path
+    folders: tuple[DenoisedFolder, ...]
+
+
+#: What a load asks the user before it reads a folder: one pop-up each, in one queue.
+Question = FolderQuestion | DenoisedQuestion
+#: The user's answer to a ``Question``: how to read a folder's MRC files
+#: (``FolderQuestion``), or the denoised folder a Warp project shows (``DenoisedQuestion``).
+Answer = ReadAs | WarpDenoised

@@ -23,7 +23,7 @@ import math
 from pathlib import Path
 import re
 
-from tomography_session_browser.domain.display_names import count_phrase
+from tomography_session_browser.domain.display_names import count_phrase, names_text
 from tomography_session_browser.domain.tomograms import CALIBRATION_WARNINGS, ProcessingSource, Tomogram, Volume
 from tomography_session_browser.parsers.path_utils import natural_key
 from tomography_session_browser.parsers.volume_header import fingerprint
@@ -262,6 +262,4 @@ def changed_on_disk(volumes: Iterable[Volume]) -> tuple[Volume, ...]:
 
 def changed_notice(labels: tuple[str, ...]) -> str:
     """Says which versions stopped the action, in a short line for any number of them."""
-    shown = ", ".join(labels[:3])
-    more = f" and {len(labels) - 3} more" if len(labels) > 3 else ""
-    return f"{shown}{more} changed on disk. Review the updated list, then apply again."
+    return f"{names_text(labels)} changed on disk. Review the updated list, then apply again."

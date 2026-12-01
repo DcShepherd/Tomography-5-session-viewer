@@ -103,6 +103,11 @@ QToolButton#inlineLink[onTextLine="true"] {{
     padding: 0px 8px;
 }}
 
+/* The same, where the link starts the line: its text is level with the text above and below. */
+QToolButton#inlineLink[onTextLine="leading"] {{
+    padding: 0px 8px 0px 0px;
+}}
+
 QToolButton#inlineLink:hover {{
     color: {link_text_hover};
     text-decoration: underline;

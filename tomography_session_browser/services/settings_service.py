@@ -17,8 +17,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tomography_session_browser.domain.folder_type import ReadAs
+from tomography_session_browser.domain.folder_type import Answer, ReadAs, WarpDenoised
 from tomography_session_browser.domain.identity import path_identity_key
+from tomography_session_browser.domain.project_stack import StackChoice
 from tomography_session_browser.services.atomic_files import atomic_write
 
 LOGGER = logging.getLogger(__name__)
@@ -65,6 +66,12 @@ class Settings:
     # How the user selected to read a folder whose MRC files no record decides
     # (owner D8 a): ``ReadAs`` values by folder identity key. Never in the folder.
     read_as: dict[str, str] = field(default_factory=dict)
+    # The denoised folder the user selected for a Warp project with two
+    # (Warp format review D3): ``WarpDenoised`` values by project identity key.
+    warp_denoised: dict[str, str] = field(default_factory=dict)
+    # What the Tilt series tab shows for a project whose stacks match a session:
+    # ``StackChoice`` values by project identity key. With none, it shows the session.
+    project_stacks: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Settings":
@@ -97,6 +104,12 @@ class Settings:
             read_as={key: value for key, value in data["read_as"].items()
                      if isinstance(key, str) and value in tuple(ReadAs)}
                 if isinstance(data.get("read_as"), dict) else {},
+            warp_denoised={key: value for key, value in data["warp_denoised"].items()
+                           if isinstance(key, str) and value in tuple(WarpDenoised)}
+                if isinstance(data.get("warp_denoised"), dict) else {},
+            project_stacks={key: value for key, value in data["project_stacks"].items()
+                            if isinstance(key, str) and value in tuple(StackChoice)}
+                if isinstance(data.get("project_stacks"), dict) else {},
         )
 
 
@@ -173,6 +186,48 @@ def keep_read_as(settings: Settings, path: str | Path, selection: ReadAs | None)
     else:
         settings.read_as[key] = selection.value
     return settings
+
+
+def denoised_selections(settings: Settings) -> dict[str, WarpDenoised]:
+    """The kept denoised folders by Warp project identity key (``SessionLoader`` reads them)."""
+
+    return {key: WarpDenoised(value) for key, value in settings.warp_denoised.items()}
+
+
+def keep_denoised(settings: Settings, path: str | Path, folder: WarpDenoised | None) -> Settings:
+    """Keep ``folder`` as the denoised folder of the Warp project at ``path``; None forgets it, so the next load asks."""
+
+    key = path_identity_key(path)
+    if folder is None:
+        settings.warp_denoised.pop(key, None)
+    else:
+        settings.warp_denoised[key] = folder.value
+    return settings
+
+
+def stack_choices(settings: Settings) -> dict[str, StackChoice]:
+    """The kept choices by project identity key (``Workspace.stack_choices``)."""
+
+    return {key: StackChoice(value) for key, value in settings.project_stacks.items()}
+
+
+def keep_stack_choice(settings: Settings, path: str | Path, choice: StackChoice | None) -> Settings:
+    """Keep ``choice`` for the project at ``path``; None forgets it, so a load asks again."""
+
+    key = path_identity_key(path)
+    if choice is None:
+        settings.project_stacks.pop(key, None)
+    else:
+        settings.project_stacks[key] = choice.value
+    return settings
+
+
+def keep_answer(settings: Settings, path: str | Path, answer: Answer) -> Settings:
+    """Keep the answer to a pop-up's question about the folder or Warp project at ``path`` (rule 5, D3)."""
+
+    if isinstance(answer, WarpDenoised):
+        return keep_denoised(settings, path, answer)
+    return keep_read_as(settings, path, answer)
 
 
 def recent_session_paths(

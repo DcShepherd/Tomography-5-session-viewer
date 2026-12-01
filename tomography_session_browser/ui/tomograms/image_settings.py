@@ -26,6 +26,8 @@ from tomography_session_browser.services.volume.render import native_region
 from tomography_session_browser.services.volume.scale_bar import BAR_COLOURS
 
 from tomography_session_browser.presentation.design_tokens import SPACE_L, SPACE_M, SPACE_S, SPACE_XS
+from tomography_session_browser.ui.shortcut_text import with_key
+from tomography_session_browser.ui.tomograms.commands import KEYS
 from tomography_session_browser.presentation.tomogram_calibration import CALIBRATION_SCOPE_NOTE
 from tomography_session_browser.presentation.volume_formatting import per_axis_text
 
@@ -184,7 +186,7 @@ class ImageSettings(QWidget):
         self.close_button = QToolButton(self)
         self.close_button.setText("×")
         self.close_button.setAccessibleName("Close Image settings")
-        self.close_button.setToolTip("Close Image settings (Esc)")
+        self.close_button.setToolTip(with_key("Close Image settings", "Esc"))
         self.close_button.clicked.connect(lambda: tab.image_button.setChecked(False))
         title_row.addWidget(self.close_button)
         outer.addLayout(title_row)
@@ -210,7 +212,7 @@ class ImageSettings(QWidget):
         self.filters_key.setText("G")
         self.filters_key.setObjectName("tomogramKeyHint")
         self.filters_key.setAccessibleName("Stop or start the filters")
-        self.filters_key.setToolTip("Stop or start the filters (G)")
+        self.filters_key.setToolTip(with_key("Stop or start the filters", KEYS["tomograms.filters"]))
         self.filters_key.clicked.connect(lambda: tab.recipes.toggle_filters())
         filters_title.addWidget(self.filters_key)
         layout.addLayout(filters_title)
@@ -329,7 +331,7 @@ class ImageSettings(QWidget):
         self.brightness_slider.setToolTip(self.brightness.toolTip())
         self.contrast_slider.setToolTip(self.contrast.toolTip())
         self.invert = Switch(self)
-        self.invert.setToolTip("Show dark as light and light as dark (F11)")
+        self.invert.setToolTip(with_key("Show dark as light and light as dark", KEYS["tomograms.invert"]))
         self.invert.toggled.connect(self.filter_changed)
         self.smooth = Switch(self)
         self.smooth.setChecked(True)
@@ -421,7 +423,7 @@ class ImageSettings(QWidget):
         buttons.addWidget(undo)
         buttons.addStretch()
         calibration.addLayout(buttons)
-        self.several_button = QPushButton("Apply to several…", self)
+        self.several_button = QPushButton("Apply to several", self)
         self.several_button.setObjectName("secondaryAction")
         self.several_button.setToolTip("Use this voxel size for other versions that need one. You review the list first.")
         self.several_button.clicked.connect(self.open_review)
@@ -470,7 +472,7 @@ class ImageSettings(QWidget):
         self.folder_label.setText(str(path.parent) if folder else "")
         self.folder_label.setToolTip(folder)
         self.folder_label.setVisible(bool(folder))
-        self.tab.folder_button.setText("Change…" if folder else "Choose…")
+        self.tab.folder_button.setText("Change" if folder else "Select folder")
         self.refresh_size_note()
         style = self.tab.state.scale_bar
         colour = next((name for name, value in BAR_COLOURS if value == style.colour), "Custom")
@@ -528,7 +530,7 @@ class ImageSettings(QWidget):
                                      "Set filters, contrast and scale bar to defaults. The voxel size does not change.")
         undo = tab.recipes.can_undo()
         self.undo_button.setEnabled(undo)
-        self.undo_button.setToolTip("Undo the last image change (Ctrl+Z)" if undo else "There is no image change to undo")
+        self.undo_button.setToolTip(with_key("Undo the last image change", KEYS["tomograms.undo-image-change"]) if undo else "There is no image change to undo")
         self.refresh_relevel()
         shown = tab.pixel_sizes.displayed(volume) if volume is not None else None
         stored = tab.pixel_sizes.values.value_for(volume) if volume is not None else None
@@ -546,8 +548,8 @@ class ImageSettings(QWidget):
         relevel = self.tab.volume() is not None and (manual or state.levels_anchor not in (None, (state.axis, state.plane)))
         self.relevel_button.setEnabled(relevel)
         self.relevel_button.setToolTip(
-            "Set Auto levels from this plane (Shift+A)" if manual
-            else f"Set the {state.levels_mode} levels again from this plane (Shift+A)" if relevel
+            with_key("Set Auto levels from this plane", KEYS["tomograms.autocontrast"]) if manual
+            else with_key(f"Set the {state.levels_mode} levels again from this plane", KEYS["tomograms.autocontrast"]) if relevel
             else "Not available: the levels come from this plane")
 
     def sync_sliders(self, *_args) -> None:

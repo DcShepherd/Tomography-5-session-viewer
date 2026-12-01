@@ -2,6 +2,53 @@
 
 This file lists the fixes and new functions in each release.
 
+## 1.3.0 (1 December 2026)
+
+### Tilt series
+
+- **Project stacks:** The Tilt series tab shows the tilt stacks of a Warp or IMOD project, also when no session is loaded. When a project stack and a session tilt series are the same series, the application asks which to show. To change your selection, select **Change** in the Context panel. Dual-axis IMOD, AreTomo3 and Scipion folders give no project stacks.
+- **Frame ruler:** A ruler below the image shows one tick for each frame, at its tilt angle. Click or drag on the ruler to select a frame. When you hold Left, Right, Page Up or Page Down, the image follows the key.
+- **Title row:** The title row does not show the tilt range. The ruler and the Context panel show it.
+
+### Tomograms
+
+- **Planes from the list:** Page Up and Page Down in the Tomograms list move the plane.
+
+### Warp folders
+
+- **Default CTF values:** A Warp CTF block with no CTF options shows "Not recorded". Before, the default values showed as a CTF estimate.
+- **Noise2Map half maps:** The `_1` and `_2` half maps do not show as tomograms.
+- **Two denoised folders:** When a Warp project has two folders of denoised tomograms, the application asks which to use. The Context panel shows a **Denoised** line with **Change**.
+- **MDOC names:** The application also finds an MDOC file with the name `<name>.mrc.mdoc`. When both names exist, it does not select one.
+- **Mean defocus:** The Warp defocus value has the name "Mean defocus", because Warp records the mean of the tilt values.
+
+### Lists and navigation
+
+- **List column:** All image tabs use one list. Drag its edge to change the width. A status segment with no items is hidden. When the words do not fit, a segment shows a symbol and a count. When the list has one item, **Hide list** shows the item on one row above the image.
+- **After a jump:** The status bar tells you what opened and from which item. When a filter hides the item, the application clears the filter and tells you.
+- **Exposure jumps:** When two or more exposure areas have the same exposure index, a jump from an Overview or a Search map does not select an area by its name. It clears the selection and tells you why.
+- **Shared search tiles:** When an exposure has no search tile of its own, and all the search tiles of its batch are one image that shows the exposure, **Search tile** opens that image. The status bar tells you which exposure's search tile opened. Before, the jump was not available.
+- **Search-map rows:** A search-map row shows the tilt-series count only, for example "33/40 tilt series". The tooltip gives the number of batch positions.
+- **Context heading:** When the Context panel describes one item, its heading gives the kind of item, for example "BATCH POSITION".
+
+### Atlas
+
+- **Position groups:** When you zoom in, a group of batch positions only divides. When you zoom out, groups only join. Before, positions could move between neighbouring groups. The report uses the same groups, so its group count can be different from an earlier version.
+- **Group motion:** Groups divide and join during the zoom, and the motion follows the speed of the zoom.
+- **Group selection:** Click a group to zoom in on it. At the maximum zoom, a click shows a list of its positions. A selected position that joins a group gives its selection mark to the group.
+- **Positions card:** The left half of the card header opens and closes the card. The right half selects **Colour by**.
+- **Name tags:** On search maps, overviews and search tiles, **Name tags** in **Overlays** shows the full batch name beside each position. It is off at the start. The **Names** row is now **Numbers**.
+- **Highlight:** Numbers that come into view while you hold a colour-key highlight stay dimmed. Before, they showed at full brightness.
+
+### Appearance and text
+
+- **Commands:** Command names do not end in "…". Tooltips of one sentence have no full stop. Keyboard shortcuts show in one format.
+- **Missing values:** "Not recorded" shows when the files do not have the value. An empty table cell shows "–". This also applies to reports.
+- **Controls:** Keyboard focus shows a ring around the control. The pointer is an arrow on all controls. Buttons, fields, menus and corners have the same sizes and radii in all of the application. The tag menu has a three-line icon.
+- **Dialogs and canvas:** Dialogs have a heading and the same margins. The image scroll bars are dark in the two themes. The zoom controls are 12 px from the edges of the image.
+- **Tab order:** The Tab key moves through the window in the sequence of its layout.
+- **Help:** The Reading page of Help describes the new functions.
+
 ## 1.2.1 (21 November 2026)
 
 ### Processing folders

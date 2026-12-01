@@ -54,6 +54,7 @@ from tomography_session_browser.ui.project_tree.widgets import (EXPANSION_ROLE, 
                                                               PROJECT_GROUP_ROLE, USER_GROUP_ROLE)
 from tomography_session_browser.ui.theme import current_palette
 from tomography_session_browser.presentation.tab_keys import TabKey
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
 
 #: How many recent sessions the tree offers below the project.
 RECENT_SESSION_ROWS = 4
@@ -252,7 +253,7 @@ class ProjectTreeItems:
         """Add the kind a category or folder row opens to its tooltip."""
         opens = tree_row_destination(self._workspace, selection)
         if isinstance(opens, AllTomograms | FolderTomograms) and opens.version:
-            item.setToolTip(0, f'{item.toolTip(0)}\nOpens the {opens.version} reconstructions in the Tomograms tab.')
+            item.setToolTip(0, f'{item.toolTip(0)}\nOpens the {opens.version} reconstructions in the Tomograms tab')
 
     def _add_versions(self, parent: QTreeWidgetItem, selection: AllTomograms | FolderTomograms) -> None:
         from dataclasses import replace
@@ -318,7 +319,7 @@ def style_project_group_item(item: QTreeWidgetItem, group: ProjectTreeGroup) -> 
     item.setBackground(0, QBrush(QColor(palette.surface_alt)))
     item.setBackground(1, QBrush(QColor(palette.surface_alt)))
     icon_name = PROJECT_GROUP_ICONS.get(group.kind, "folder-open")
-    item.setIcon(0, themed_icon(icon_name))
+    item.setIcon(0, themed_icon(icon_name, size=ICON_STANDARD))
 
 
 def user_group_for_row(item: QTreeWidgetItem | None) -> UserGroup | None:
@@ -335,7 +336,7 @@ def style_user_group_item(item: QTreeWidgetItem) -> None:
     font.setWeight(QFont.Weight.DemiBold)
     item.setFont(0, font)
     item.setForeground(0, QBrush(QColor(current_palette().text_strong)))
-    item.setIcon(0, themed_icon(USER_GROUP_ICON))
+    item.setIcon(0, themed_icon(USER_GROUP_ICON, size=ICON_STANDARD))
 
 
 def style_tree_item(item: QTreeWidgetItem) -> None:
@@ -345,7 +346,7 @@ def style_tree_item(item: QTreeWidgetItem) -> None:
 def set_tree_item_icon(item: QTreeWidgetItem, value: Any) -> None:
     icon_name = tree_icon_name_for(item.data(0, FOLDED_SESSION_ROLE) or value)
     if icon_name is not None:
-        item.setIcon(0, themed_icon(icon_name))
+        item.setIcon(0, themed_icon(icon_name, size=ICON_STANDARD))
 
 
 def tree_icon_name_for(value: Any) -> str | None:

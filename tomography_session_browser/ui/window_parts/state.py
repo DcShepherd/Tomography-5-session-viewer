@@ -35,6 +35,7 @@ from tomography_session_browser.services.session_loader import (
 )
 from tomography_session_browser.services.settings_service import (
     Settings,
+    denoised_selections,
     read_as_selections,
     save_settings,
 )
@@ -141,12 +142,14 @@ class WindowState:
         self.history = HistoryState()
         self.loading = LoadingState()
         self.review = ReviewState()
+        # One per window, and so one per launch: it holds the launch ID.
         self.review.tomogram_review = TomogramReviewState()
         self.review.source_reads = SourceReadTimes()
         self.review.tomogram_sort = 'Name'
         self.shell = ShellState()
         self.viewer = ViewerState()
-        self.loading.loader = SessionLoader(selections=lambda: read_as_selections(self.review.settings))
+        self.loading.loader = SessionLoader(selections=lambda: read_as_selections(self.review.settings),
+                                            denoised=lambda: denoised_selections(self.review.settings))
         self.review.workspace = Workspace.build([])
         self.review.current_path: str | None = None
         self.review.scope: Scope = None

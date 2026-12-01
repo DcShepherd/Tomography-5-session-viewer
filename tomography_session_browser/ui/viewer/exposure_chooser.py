@@ -19,7 +19,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
 
 from tomography_session_browser.presentation.design_tokens import SPACE_S, SPACE_XS
-from tomography_session_browser.presentation.exposure_areas import ExposureArea
+from tomography_session_browser.presentation.exposure_areas import ExposureArea, image_notes
 from tomography_session_browser.ui.theme import TIER_SUPPORTING, apply_tier
 from tomography_session_browser.ui.motion.content_change import ContentTransition
 from tomography_session_browser.ui.widgets.elided_label import WrappedElidedLabel
@@ -130,9 +130,9 @@ class ExposureChooser(QFrame):
             button.pressed.connect(lambda marker_id=area.marker_id: self._pressed(marker_id))
             self._chips_layout.addWidget(button)
             self._buttons[area.marker_id] = button
-        notes = [f"{area.label}: {area.image_note}" for area in areas if area.on_image is not True]
-        self.image_note.setText(" · ".join(notes))
-        self.image_note.setVisible(bool(notes))
+        note = image_notes(areas)
+        self.image_note.setText(note)
+        self.image_note.setVisible(bool(note))
         self.setVisible(bool(areas))
 
     def set_selected(self, marker_id: str | None) -> None:

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QRadioButton, QWidget
 
-from tomography_session_browser.presentation.atlas_colouring import AtlasColouring, ColourMode, mode_name, mode_short_name
+from tomography_session_browser.presentation.atlas_colouring import AtlasColouring, ColourMode, mode_name, mode_short_name, mode_swatch
 from tomography_session_browser.ui.viewer.colour_key import ColourKey
 from tomography_session_browser.ui.widgets.row_menu import MenuRow, RowMenu
 
@@ -100,7 +100,8 @@ class ColourBy:
             return
         state = self.selection.atlas_overlay
         card.set_colour_text(mode_name(state.mode) if state is not None else None,
-                             mode_short_name(state.mode) if state is not None else None)
+                             mode_short_name(state.mode) if state is not None else None,
+                             mode_swatch(state.mode) if state is not None else None)
         if state is not None and state.notice:
             self.card_notice(f"Colour by returned to Status. {state.notice}")
             state.notice = None
@@ -157,7 +158,7 @@ class ColourBy:
             if mode == state.mode:
                 current = action
         hint = self.menu.sizeHint()
-        self.menu.popup(anchor.mapToGlobal(QPoint(0, -hint.height())))
+        self.menu.popup_from(anchor, anchor.mapToGlobal(QPoint(0, -hint.height())))
         rows = [action for action in self.menu.choosable() if action in self.menu.row_actions]
         if rows:
             self.menu.focus_entry(current if current is not None else rows[0])

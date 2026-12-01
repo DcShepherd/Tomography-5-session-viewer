@@ -1,102 +1,155 @@
 """Atlas batch markers that bud apart, or flow together, as the zoom regroups them.
 
 When a zoom changes which batch positions the Atlas merges (``services/atlas_lod``),
-the new glyphs used to replace the old ones at once. Here a cluster that splits
-swells and buds its members off like droplets: each pulls away on a neck that
-thins and snaps (metaball bridges, after Hiroyuki Sato's construction), while
-the parent shrinks away. Zooming out runs the same in reverse: positions flow
-into the cluster that now holds them.
+the new glyphs would replace the old ones at once. Here a cluster that splits
+buds its members off like droplets, each held to the parent by a bridge that
+pinches and snaps, while the parent shrinks away. Zooming out runs the same in
+reverse: positions flow into the cluster that now holds them. The regroup comes
+in the frame the zoom crosses a merge (``AtlasRegroup``). The droplets keep
+their place and speed, so a regroup that comes while one runs continues from
+where everything is drawn (``goo_model``); a faster zoom gives shorter runs.
 
-Display only. Every glyph is drawn where ``atlas_batch_view`` put it, from the
-first frame: the droplets are painted by a widget floating over the canvas (so
-an image export never contains them), and the real glyphs they turn into only
-fade in as the droplets settle into them. Positions, clustering and counts are
-untouched. With reduced motion, a hidden canvas, or more droplets in view than
-:data:`GOO_MAX_DROPLETS`, nothing animates.
-
-The geometry is plain Python (``goo_groups``, ``metaball_neck``); the widget
-only maps scene points to the viewport and paints.
+Display only. Every glyph of the groups at the current zoom is drawn where
+``atlas_batch_view`` puts it: the droplets are painted by a widget floating over
+the canvas (so an image export never contains them), and the real glyphs they
+turn into only fade in as the droplets settle into them. The old glyphs fade
+out over the first frames. Positions, clustering and counts are untouched.
+With reduced motion or a hidden canvas nothing animates; past
+:data:`GOO_MAX_DROPLETS` droplets at once, the groups farthest from the pointer
+cross-fade instead. A tooltip, a hidden canvas or a hover on a glyph still
+coming in ends the goo: every glyph then shows in full.
 """
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass
+from functools import partial
 import math
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QTransform
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsView, QWidget
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QTransform
+from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsView, QWidget
+import shiboken6
 
-from tomography_session_browser.domain.markers import ImageMarker, MarkerType
-from tomography_session_browser.services.atlas_lod import atlas_glyph_key, glyph_colour_status
+from tomography_session_browser.domain.markers import BATCH_GLYPH_ROLES, ImageMarker, MarkerType
 from tomography_session_browser.services.atlas_marker_style import LEAF_DIAMETER_DP, LEAF_HALO_WIDTH_DP, LEAF_RING_RADIUS_DP, MARKER_INK
-from tomography_session_browser.ui.motion import DURATION_GOO_MS, STAGGER_MAX_ITEMS, STAGGER_MS, Tween, motion_enabled
+from tomography_session_browser.ui.motion import (
+    GOO_BRIDGE_REACH,
+    GOO_BRIDGE_WAIST,
+    GOO_BUDGET_FADE_MS,
+    GOO_CROSSFADE_MS,
+    GOO_FAST_SPEED,
+    GOO_LAND_FAST_MS,
+    GOO_LAND_MS,
+    GOO_LEAD,
+    GOO_LONGEST_MS,
+    GOO_MAX_DROPLETS,
+    GOO_REVEAL_FROM,
+    GOO_SHORTEST_MS,
+    GOO_SLOW_SPEED,
+    GOO_STAGGER_MAX,
+    GOO_STAGGER_MS,
+    TICKER,
+)
 from tomography_session_browser.presentation.atlas_colouring import AtlasColouring
-from tomography_session_browser.ui.viewer.marker_paint import CLUSTER_NEUTRAL, key_colour
+from tomography_session_browser.ui.viewer.goo_model import GooBlob, GooModel, GooParams, Point, bridge, smooth
+from tomography_session_browser.ui.viewer.marker_paint import glyph_colour_key, key_colour
 
-#: Above this many droplets in view a regroup is shown at once: the canvas
-#: stays responsive on a whole-grid atlas with thousands of positions.
-GOO_MAX_DROPLETS = 120
+GOO_PARAMS = GooParams(
+    shortest_ms=GOO_SHORTEST_MS,
+    longest_ms=GOO_LONGEST_MS,
+    slow_speed=GOO_SLOW_SPEED,
+    fast_speed=GOO_FAST_SPEED,
+    waist=GOO_BRIDGE_WAIST,
+    reach=GOO_BRIDGE_REACH,
+    reveal_from=GOO_REVEAL_FROM,
+    crossfade_ms=GOO_CROSSFADE_MS,
+    stagger_ms=GOO_STAGGER_MS,
+    stagger_max=GOO_STAGGER_MAX,
+    budget=GOO_MAX_DROPLETS,
+    budget_fade_ms=GOO_BUDGET_FADE_MS,
+    lead=GOO_LEAD,
+    land_ms=GOO_LAND_MS,
+    land_fast_ms=GOO_LAND_FAST_MS,
+)
 
-#: A neck holds until its ends are this many radii (summed) apart, thinning on the way.
-NECK_REACH = 2.4
+#: How far outside the viewport a regroup still moves, in pixels.
+GOO_VIEW_MARGIN_PX = 24.0
 
-#: How far the neck's ends spread round each circle (Sato's ``v``), before it thins.
-NECK_SPREAD = 0.5
+#: Paint nothing fainter or smaller than this.
+_FAINT = 0.01
+_TINY_PX = 0.2
 
-#: How long the neck's curves are, relative to the radii (Sato's handle size).
-NECK_HANDLE = 2.4
-
-#: Where in the motion the real glyphs start fading in, and the droplets start
-#: settling into them.
-SETTLE_FROM = 0.62
-
-#: How far a droplet overshoots its place before it settles (``ease_out_back``).
-OVERSHOOT = 1.35
-
-Point = tuple[float, float]
-
-#: A group drawn at one moment: circles (centre, radius, colour) and necks
-#: (outline, colour at each end, each end's centre), in viewport coordinates.
-GooShapes = tuple[list[tuple[Point, float, QColor]], list[tuple[QPainterPath, QColor, QColor, Point, Point]]]
-
-
-@dataclass(frozen=True, slots=True)
-class GooBlob:
-    """One drawn batch glyph: a leaf or a cluster, at its scene position."""
-
-    key: str
-    members: tuple[str, ...]
-    x: float
-    y: float
-    radius: float
-    #: What colour it is: a status word, or a colouring key (batch 4).
-    status: Hashable
+#: Droplet discs are drawn from small cached pictures, by radius in steps of
+#: 1 / ``_SPRITE_STEPS`` px: an antialiased ring and disc cost about twice as much
+#: drawn each frame. At most ``_SPRITE_LIMIT`` are kept.
+_SPRITE_STEPS = 4
+_SPRITE_LIMIT = 512
+_SPRITES: dict[tuple[int, int, float, bool], QPixmap] = {}
 
 
 @dataclass(frozen=True, slots=True)
-class GooDroplet:
-    """A droplet travelling between a glyph of the old layout and one of the new."""
+class DropletFrame:
+    """One droplet as a frame drew it, in viewport pixels (for read-outs and the bench)."""
 
+    ident: int
+    regroup: int
+    splits: bool
+    centre: Point
+    #: Where this run started and where it lands.
     start: Point
     end: Point
-    start_radius: float
-    end_radius: float
-    status: Hashable
-    delay: float = 0.0
+    radius: float
+    #: How opaque it was drawn (0 before a fading droplet opens).
+    opacity: float
+    #: Its bridge to the anchor held this frame (the discs touch, or the waist is 1 px or more).
+    connected: bool
+    #: The run has opened and not yet landed.
+    moving: bool
+
+
+# -- read-outs: what a goo did, for the bench (empty in the app) ---------------------------
 
 
 @dataclass(frozen=True, slots=True)
-class GooGroup:
-    """A cluster splitting into droplets (``splits``), or droplets merging into one."""
+class RegroupStarted:
+    """The goo took on a regroup: the model's index for it, its droplets and its cross-faded groups."""
 
-    anchor: Point
-    anchor_status: Hashable
-    anchor_radius: float
-    droplets: tuple[GooDroplet, ...]
-    splits: bool
-    #: The new glyphs this group turns into: they fade in as it settles.
-    reveals: tuple[str, ...]
+    chain: int
+    index: int
+    droplets: int
+    faded: int
+
+
+@dataclass(frozen=True, slots=True)
+class ChainEnded:
+    """A chain of regroups ended: it landed, or it was ended with droplets still moving (``cut_short``)."""
+
+    chain: int
+    cut_short: bool
+
+
+@dataclass(frozen=True, slots=True)
+class FramePainted:
+    """The goo painted a frame: its droplets as drawn."""
+
+    chain: int
+    droplets: tuple[DropletFrame, ...]
+
+
+GooEvent = RegroupStarted | ChainEnded | FramePainted
+#: Called with each :data:`GooEvent` of a view's goo (``AtlasRegroup.watchers``).
+GooWatcher = Callable[[GooEvent], None]
+
+
+def tell(watchers: Sequence[GooWatcher], event: GooEvent) -> None:
+    for watcher in watchers:
+        watcher(event)
+
+
+#: A group drawn at one moment: discs (centre, radius, colour, opacity) and bridges
+#: (outline, colour at each end, each end's centre, opacity), in viewport pixels.
+GooShapes = tuple[list[tuple[Point, float, QColor, float]], list[tuple[QPainterPath, QColor, QColor, Point, Point, float]]]
 
 
 def blobs_from_markers(markers: Sequence[ImageMarker], colouring: AtlasColouring | None = None) -> list[GooBlob]:
@@ -111,238 +164,231 @@ def blobs_from_markers(markers: Sequence[ImageMarker], colouring: AtlasColouring
             continue
         if marker.marker_type == MarkerType.BATCH_CLUSTER:
             members = tuple(str(member) for member in marker.metadata.get("member_ids", ()))
-        elif marker.metadata.get("atlas_lod_role") in {"batch_position", "unattributed"}:
+        elif marker.metadata.get("atlas_lod_role") in BATCH_GLYPH_ROLES:
             members = (marker.id,)
         else:
             continue
         diameter = float(marker.metadata.get("diameter_px") or LEAF_DIAMETER_DP)
         radius = diameter / 2.0 if marker.marker_type == MarkerType.BATCH_CLUSTER else LEAF_RING_RADIUS_DP
-        # A leaf takes the glyph rule's colour: a failed tilt series with no
-        # batch link keeps its failed colour; an unresolved link is grey.
-        status: Hashable
-        if marker.marker_type == MarkerType.BATCH_CLUSTER:
-            status = (marker.status or "queued").lower()
-            if not bool(marker.metadata.get("navigation_enabled", True)):
-                status = "unattributed"
-            if colouring is not None:
-                status = CLUSTER_NEUTRAL
-        elif colouring is not None:
-            status = colouring.key_for(marker)
-        else:
-            status = glyph_colour_status(atlas_glyph_key(marker))
-        blobs.append(GooBlob(marker.id, members, float(marker.x), float(marker.y), radius, status))
+        blobs.append(GooBlob(marker.id, members, float(marker.x), float(marker.y), radius,
+                             glyph_colour_key(marker, colouring)))
     return blobs
 
 
-def goo_groups(before: Sequence[GooBlob], after: Sequence[GooBlob]) -> list[GooGroup]:
-    """How the glyphs of ``before`` become those of ``after``.
+def glyph_holds(marker: object, members: frozenset[str]) -> bool:
+    """Whether ``marker`` is the Atlas batch glyph that holds every one of ``members``."""
 
-    A glyph of ``after`` comes from the old glyph holding most of its members.
-    An old glyph that several new ones come from splits; a new glyph that
-    takes in several old ones merges them. A glyph that only stays is left
-    alone, and so is a member found in only one of the layouts.
-    """
-
-    old_of = {member: blob for blob in before for member in blob.members}
-    targets: dict[str, list[GooBlob]] = {}
-    sources: dict[str, list[GooBlob]] = {}
-    for blob in after:
-        counts: dict[str, int] = {}
-        for member in blob.members:
-            old = old_of.get(member)
-            if old is not None:
-                counts[old.key] = counts.get(old.key, 0) + 1
-        if not counts:
-            continue
-        by_key = {old.key: old for old in before if old.key in counts}
-        # Most members first; the key breaks a tie, so the result never depends on order.
-        ordered = sorted(counts, key=lambda key: (-counts[key], key))
-        targets.setdefault(ordered[0], []).append(blob)
-        sources[blob.key] = [by_key[key] for key in ordered]
-    before_by_key = {blob.key: blob for blob in before}
-    groups: list[GooGroup] = []
-    for old_key, children in sorted(targets.items()):
-        if len(children) < 2:
-            continue
-        old = before_by_key[old_key]
-        anchor = (old.x, old.y)
-        # Round the parent in angle order, so neighbouring droplets share necks.
-        children = sorted(children, key=lambda child: math.atan2(child.y - old.y, child.x - old.x))
-        droplets = tuple(
-            GooDroplet(
-                start=anchor,
-                end=(child.x, child.y),
-                start_radius=min(child.radius, old.radius) * 0.85,
-                end_radius=child.radius,
-                status=child.status,
-                delay=stagger(index),
-            )
-            for index, child in enumerate(children)
-        )
-        # The parent starts at its glyph's inner disc, so its buds show at once.
-        groups.append(GooGroup(anchor, old.status, old.radius * 0.75, droplets, True, tuple(child.key for child in children)))
-    for blob in after:
-        olds = sources.get(blob.key, [])
-        if len(olds) < 2:
-            continue
-        anchor = (blob.x, blob.y)
-        olds = sorted(olds, key=lambda old: math.atan2(old.y - blob.y, old.x - blob.x))
-        droplets = tuple(
-            GooDroplet(
-                start=(old.x, old.y),
-                end=anchor,
-                start_radius=old.radius,
-                end_radius=old.radius * 0.45,
-                status=old.status,
-                delay=stagger(index),
-            )
-            for index, old in enumerate(olds)
-        )
-        groups.append(GooGroup(anchor, blob.status, blob.radius, droplets, False, (blob.key,)))
-    return groups
+    if not isinstance(marker, ImageMarker):
+        return False
+    if marker.marker_type == MarkerType.BATCH_CLUSTER:
+        return members <= {str(member) for member in marker.metadata.get("member_ids", ())}
+    return marker.metadata.get("atlas_lod_role") in BATCH_GLYPH_ROLES and members == {marker.id}
 
 
-def stagger(index: int) -> float:
-    """A droplet's start delay, as a fraction of the motion: the shared stagger token."""
+def items_by_key(items: Sequence[QGraphicsItem]) -> dict[str, list[QGraphicsItem]]:
+    """The scene items of each batch glyph (its shape and its number label), by marker id."""
 
-    return min(index, STAGGER_MAX_ITEMS - 1) * STAGGER_MS / DURATION_GOO_MS
-
-
-def ease_out_back(t: float, overshoot: float = OVERSHOOT) -> float:
-    t = min(1.0, max(0.0, t)) - 1.0
-    return 1.0 + t * t * ((overshoot + 1.0) * t + overshoot)
-
-
-def smoothstep(t: float) -> float:
-    t = min(1.0, max(0.0, t))
-    return t * t * (3.0 - 2.0 * t)
-
-
-def droplet_at(droplet: GooDroplet, t: float, *, splits: bool) -> tuple[Point, float]:
-    """A droplet's centre (scene) and radius (dp) at ``t`` in 0..1."""
-
-    span = max(1e-6, 1.0 - droplet.delay)
-    local = min(1.0, max(0.0, (t - droplet.delay) / span))
-    # A bud lets go at once and overshoots its place a little, as a droplet would.
-    travel = ease_out_back(local) if splits else smoothstep(local) ** 1.3
-    x = droplet.start[0] + (droplet.end[0] - droplet.start[0]) * travel
-    y = droplet.start[1] + (droplet.end[1] - droplet.start[1]) * travel
-    radius = droplet.start_radius + (droplet.end_radius - droplet.start_radius) * smoothstep(local)
-    # A droplet wobbles a little as it lets go, and settles into the glyph that replaces it.
-    radius *= 1.0 + 0.12 * math.sin(math.pi * local) * (1.0 - local)
-    radius *= 1.0 - smoothstep((t - SETTLE_FROM) / (1.0 - SETTLE_FROM))
-    return (x, y), max(0.0, radius)
-
-
-def anchor_radius_at(group: GooGroup, t: float) -> float:
-    """The parent's radius at ``t``: it gives up its volume as it splits, and gathers it as it merges."""
-
-    if group.splits:
-        return group.anchor_radius * (1.0 - smoothstep(t / 0.5)) ** 0.6
-    return group.anchor_radius * smoothstep(t / 0.85) * (1.0 - smoothstep((t - SETTLE_FROM) / (1.0 - SETTLE_FROM)))
-
-
-def reveal_opacity(t: float) -> float:
-    """How far the real glyphs have faded in at ``t``."""
-
-    return smoothstep((t - SETTLE_FROM) / (1.0 - SETTLE_FROM))
-
-
-def metaball_neck(
-    c1: Point, r1: float, c2: Point, r2: float, *, reach: float = NECK_REACH
-) -> tuple[Point, Point, Point, Point, Point, Point, Point, Point] | None:
-    """The bridge between two circles, as Sato's metaball construction draws it.
-
-    Returns ``(p1, h1, h3, p3, p4, h4, h2, p2)``: the outline runs from ``p1``
-    on the first circle by a cubic (handles ``h1``, ``h3``) to ``p3`` on the
-    second, across to ``p4``, and back by a cubic (``h4``, ``h2``) to ``p2``.
-    None once the circles are too far apart (the neck has snapped), when one
-    holds the other, or when either has no size. The neck thins towards the
-    snap so it pinches off rather than vanishing whole.
-    """
-
-    if r1 <= 0.0 or r2 <= 0.0:
-        return None
-    d = math.dist(c1, c2)
-    total = r1 + r2
-    if d >= total * reach or d <= abs(r1 - r2) or d <= 1e-9:
-        return None
-    if d < total:
-        u1 = math.acos(clamp_unit((r1 * r1 + d * d - r2 * r2) / (2.0 * r1 * d)))
-        u2 = math.acos(clamp_unit((r2 * r2 + d * d - r1 * r1) / (2.0 * r2 * d)))
-        spread = NECK_SPREAD
-    else:
-        u1 = u2 = 0.0
-        # Pinch: the neck's ends close in on the line between the centres before it snaps.
-        stretch = (d - total) / (total * (reach - 1.0))
-        spread = NECK_SPREAD * (1.0 - stretch) ** 1.5
-    between = math.atan2(c2[1] - c1[1], c2[0] - c1[0])
-    max_spread = math.acos(clamp_unit((r1 - r2) / d))
-    a1 = between + u1 + (max_spread - u1) * spread
-    a2 = between - u1 - (max_spread - u1) * spread
-    a3 = between + math.pi - u2 - (math.pi - u2 - max_spread) * spread
-    a4 = between - math.pi + u2 + (math.pi - u2 - max_spread) * spread
-    p1 = on_circle(c1, r1, a1)
-    p2 = on_circle(c1, r1, a2)
-    p3 = on_circle(c2, r2, a3)
-    p4 = on_circle(c2, r2, a4)
-    handle = min(spread * NECK_HANDLE, math.dist(p1, p3) / total) * min(1.0, d * 2.0 / total)
-    h1 = on_circle(p1, r1 * handle, a1 - math.pi / 2.0)
-    h2 = on_circle(p2, r1 * handle, a2 + math.pi / 2.0)
-    h3 = on_circle(p3, r2 * handle, a3 + math.pi / 2.0)
-    h4 = on_circle(p4, r2 * handle, a4 - math.pi / 2.0)
-    return p1, h1, h3, p3, p4, h4, h2, p2
-
-
-def clamp_unit(value: float) -> float:
-    return min(1.0, max(-1.0, value))
-
-
-def on_circle(centre: Point, radius: float, angle: float) -> Point:
-    return centre[0] + radius * math.cos(angle), centre[1] + radius * math.sin(angle)
+    out: dict[str, list[QGraphicsItem]] = {}
+    for item in items:
+        marker = item.data(0)
+        if isinstance(marker, ImageMarker):
+            out.setdefault(marker.id, []).append(item)
+    return out
 
 
 class MarkerGoo(QWidget):
-    """The droplets of one regroup, floating over the canvas while they move.
+    """The painter of the regroups now running, floating over the canvas: one for the life of a view.
 
-    ``scene_to_view`` gives the view's scene-to-viewport transform; it is asked
-    once a frame, so the droplets stay on the image if the view moves.
-    ``revealed`` are the real glyphs the droplets turn into: they start
-    transparent and fade in as the droplets settle. Clicks pass through.
+    It draws the ``model`` its owner (``AtlasRegroup``) keeps, and holds no
+    model state of its own. ``scene_to_view`` gives the view's scene-to-viewport
+    transform; it is asked once a frame, so the droplets stay on the image when
+    the view moves. The real glyphs of the current layout (``items``) are kept
+    at the opacity the model gives them; old glyphs that fade out are held in
+    the scene as ghosts that take no input. While a chain of regroups runs it
+    is shown, on the shared ticker and filtering the viewport; idle, it is
+    hidden and does none of these. Clicks pass through. ``ended`` hears when a
+    chain ends (with whether droplets were still moving); ``painted``, the
+    droplets of each frame drawn.
     """
 
     def __init__(
         self,
         parent: QWidget,
-        groups: Sequence[GooGroup],
+        scene: QGraphicsScene,
         scene_to_view: Callable[[], QTransform],
-        revealed: Sequence[QGraphicsItem],
+        model: GooModel,
         *,
-        duration_ms: float = DURATION_GOO_MS,
+        ended: Callable[[bool], None] | None = None,
+        painted: Callable[[list[DropletFrame]], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("markerGoo")
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setGeometry(parent.rect())
-        self.groups = tuple(groups)
+        self.hide()
+        self.model = model
+        self._ended = ended
+        self._painted_frame = painted
+        self._scene = scene
         self._scene_to_view = scene_to_view
-        self._revealed = list(revealed)
+        self._items: dict[str, list[QGraphicsItem]] = {}
+        self._ghosts: dict[str, list[QGraphicsItem]] = {}
+        self._dimmed: set[str] = set()
         self._colours: dict[Hashable, QColor] = {}
-        self.progress = 0.0
         self._shapes: tuple[float, QTransform, list[GooShapes]] | None = None
         self._painted: QRectF | None = None
-        for item in self._revealed:
-            item.setOpacity(0.0)
-        self._tween = Tween(duration_ms, on_update=self._stepped, on_finished=self._finish, widget=self, easing=lambda t: t)
-        self.destroyed.connect(lambda *_args, tween=self._tween: tween.stop() if tween.is_animating else None)
-        parent.installEventFilter(self)
-        self.show()
-        self.raise_()
-        self._tween.start()
+        #: A chain of regroups is running: shown, on the ticker, filtering the viewport.
+        self._running = False
+        #: The droplets of the last frame worked out, for read-outs.
+        self.frame_droplets: list[DropletFrame] = []
+        self.destroyed.connect(partial(TICKER.remove, self))
+
+    # -- the ticker's contract -------------------------------------------------------
 
     @property
     def is_animating(self) -> bool:
-        return self._tween.is_animating
+        return TICKER.contains(self)
+
+    @property
+    def settled(self) -> bool:
+        return not self.model.busy
+
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    def step(self, dt: float) -> None:
+        self.model.step(dt)
+        self._refresh()
+
+    def notify_settled(self) -> None:
+        self._finish()
+
+    # -- regroups --------------------------------------------------------------------
+
+    def take(
+        self,
+        ghosts: set[str],
+        new_items: dict[str, list[QGraphicsItem]],
+        old_items: dict[str, list[QGraphicsItem]],
+    ) -> None:
+        """The model has just regrouped: ``new_items`` are the glyphs drawn for it, ``old_items`` those taken away.
+
+        ``ghosts`` are the old glyphs the model fades out. A full redraw passes
+        every glyph; a live regroup only those that changed. Starts a chain if
+        none runs, and ends it at once if the model is not busy.
+        """
+
+        if not self._running:
+            self._start()
+        for items in self._ghosts.values():
+            for item in items:
+                if shiboken6.isValid(item) and item.scene() is None:
+                    self._scene.addItem(item)  # lifted off for a new level (``carry``)
+        for key in ghosts:
+            self._drop_ghost(key)
+            held = [item for item in old_items.get(key, ()) if shiboken6.isValid(item)]
+            for item in held:
+                if item.scene() is None:
+                    self._scene.addItem(item)
+                demote_to_ghost(item)
+            if held:
+                self._ghosts[key] = held
+        for key in old_items:
+            self._items.pop(key, None)
+        self._items.update({key: list(items) for key, items in new_items.items()})
+        self._dimmed = set(self._items)
+        self._shapes = None  # the model changed at the same time and place
+        if self.model.busy:
+            TICKER.add(self)
+            self.raise_()
+            self._refresh()
+        else:
+            self._finish()
+
+    def lift(self) -> None:
+        """A new level of the same image replaces the scene: take the ghosts off it first.
+
+        The glyphs of the current layout go with the scene; the next redraw
+        hands the new ones over.
+        """
+
+        for items in self._ghosts.values():
+            for item in items:
+                if shiboken6.isValid(item) and item.scene() is not None:
+                    item.scene().removeItem(item)
+        self._items = {}
+        self._dimmed = set()
+
+    def carry(self, ratio: float) -> None:
+        """Go on over the new level: its scene units are the old ones times ``ratio`` (the owner rescales the model)."""
+
+        for items in self._ghosts.values():
+            for item in items:
+                if shiboken6.isValid(item):
+                    item.setPos(item.pos() * ratio)
+        self._shapes = None
+
+    def members_at(self, point: QPointF) -> frozenset[str] | None:
+        """The members of the moving droplet drawn under ``point`` (viewport pixels), if any."""
+
+        best: tuple[float, frozenset[str]] | None = None
+        transform = self._scene_to_view()
+        now = self.model.now
+        for drop in self.model.drops:
+            if now < drop.t0:
+                continue
+            x, y = drop.pos(now)
+            centre = transform.map(QPointF(x, y))
+            distance = math.hypot(centre.x() - point.x(), centre.y() - point.y())
+            if distance <= drop.radius(now) + 2.0 and (best is None or distance < best[0]):
+                best = (distance, drop.members)
+        return None if best is None else best[1]
+
+    def _hidden_at(self, point: QPointF) -> bool:
+        """Whether a glyph still coming in is under ``point``: it must not show a hover part way in.
+
+        One not in at all cannot be hit (Qt hit-tests nothing at opacity 0).
+        """
+
+        parent = self.parentWidget()
+        view = parent.parentWidget() if parent is not None else None
+        if not isinstance(view, QGraphicsView):
+            return False
+        coming = {id(item) for key in self._dimmed for item in self._items.get(key, ())}
+        return any(id(item) in coming for item in view.items(point.toPoint()))
+
+    def _drop_ghost(self, key: str) -> None:
+        for item in self._ghosts.pop(key, ()):
+            if shiboken6.isValid(item) and item.scene() is not None:
+                item.scene().removeItem(item)
+
+    def _apply_opacity(self) -> None:
+        opacities = self.model.glyph_opacity()
+        for key in self._dimmed | set(opacities):
+            opacity = opacities.get(key, 1.0)
+            for item in self._items.get(key, ()):
+                if shiboken6.isValid(item):
+                    item.setOpacity(opacity)
+        self._dimmed = {key for key, value in opacities.items() if value < 1.0}
+        faded = self.model.ghost_opacity()
+        for key in list(self._ghosts):
+            opacity = faded.get(key)
+            if opacity is None:
+                self._drop_ghost(key)
+                continue
+            for item in self._ghosts[key]:
+                if shiboken6.isValid(item):
+                    item.setOpacity(opacity)
+
+    def _refresh(self) -> None:
+        self._apply_opacity()
+        rect = self._dirty_rect()
+        dirty = rect if self._painted is None else rect.united(self._painted)
+        self._painted = rect
+        if not dirty.isEmpty():
+            self.update(dirty.toAlignedRect())
+
+    # -- drawing ---------------------------------------------------------------------
 
     def _colour(self, status: Hashable) -> QColor:
         colour = self._colours.get(status)
@@ -351,10 +397,11 @@ class MarkerGoo(QWidget):
         return colour
 
     def shapes(self) -> list[GooShapes]:
-        """Each group now, in viewport coordinates: worked out once a frame for the paint and its region."""
+        """Each group now, in viewport pixels: worked out once a frame for the paint and its region."""
 
+        model = self.model
         transform = self._scene_to_view()
-        if self._shapes is not None and self._shapes[0] == self.progress and self._shapes[1] == transform:
+        if self._shapes is not None and self._shapes[0] == model.now and self._shapes[1] == transform:
             return self._shapes[2]
         m11, m12, m21, m22 = transform.m11(), transform.m12(), transform.m21(), transform.m22()
         dx, dy = transform.dx(), transform.dy()
@@ -362,161 +409,310 @@ class MarkerGoo(QWidget):
         def to_view(point: Point) -> Point:
             return m11 * point[0] + m21 * point[1] + dx, m12 * point[0] + m22 * point[1] + dy
 
-        t = self.progress
+        params = model.params
+        now = model.now
+        by_anchor: dict[int, list] = {}
+        for drop in model.drops:
+            by_anchor.setdefault(id(drop.anchor), []).append(drop)
+        frames: list[DropletFrame] = []
         result: list[GooShapes] = []
-        for group in self.groups:
-            anchor = to_view(group.anchor)
-            anchor_colour = self._colour(group.anchor_status)
-            circles: list[tuple[Point, float, QColor]] = []
-            radius = anchor_radius_at(group, t)
-            if radius > 0.05:
-                circles.append((anchor, radius, anchor_colour))
-            drops = []
-            for droplet in group.droplets:
-                centre, drop_radius = droplet_at(droplet, t, splits=group.splits)
-                drops.append((to_view(centre), drop_radius, self._colour(droplet.status)))
-            circles.extend(drop for drop in drops if drop[1] > 0.05)
-            necks: list[tuple[QPainterPath, QColor, QColor, Point, Point]] = []
-            for point, drop_radius, colour in drops:
-                neck = neck_path(anchor, radius, point, drop_radius)
-                if neck is not None:
-                    necks.append((neck, anchor_colour, colour, anchor, point))
-            if len(drops) > 1:
-                # Neighbouring droplets cling to each other as they part.
-                pairs = zip(drops, drops[1:] + (drops[:1] if len(drops) > 2 else []))
-                for (first, first_radius, first_colour), (second, second_radius, second_colour) in pairs:
-                    neck = neck_path(first, first_radius, second, second_radius)
-                    if neck is not None:
-                        necks.append((neck, first_colour, second_colour, first, second))
-            result.append((circles, necks))
-        self._shapes = (self.progress, QTransform(transform), result)
+        for anchor in model.anchors:
+            anchor_centre = to_view(anchor.pos)
+            anchor_radius = anchor.radius(now)
+            anchor_alpha = model.anchor_alpha(anchor)
+            anchor_colour = self._colour(anchor.status)
+            discs: list[tuple[Point, float, QColor, float]] = []
+            bridges: list[tuple[QPainterPath, QColor, QColor, Point, Point, float]] = []
+            for drop in by_anchor.get(id(anchor), ()):
+                centre = to_view(drop.pos(now))
+                radius = drop.radius(now)
+                drop_progress = drop.progress(now)
+                opened = now >= drop.t0
+                alpha = model.droplet_alpha(drop)
+                colour = self._colour(drop.status)
+                neck = bridge(anchor_centre, anchor_radius, centre, radius, params) if anchor_alpha > 0.02 and alpha > 0.02 else None
+                if neck is not None and neck.points:
+                    bridges.append((bridge_path(neck.points), anchor_colour, colour, anchor_centre, centre, min(anchor_alpha, alpha)))
+                if alpha > _FAINT and radius > _TINY_PX:
+                    discs.append((centre, radius, colour, alpha))
+                frames.append(DropletFrame(
+                    drop.ident, drop.regroup, anchor.splits, centre, to_view(drop.p0), to_view(drop.p1), radius,
+                    alpha if radius > _TINY_PX else 0.0, neck is not None and neck.connected,
+                    opened and drop_progress < 1.0,
+                ))
+            if anchor_alpha > _FAINT and anchor_radius > _TINY_PX:
+                discs.append((anchor_centre, anchor_radius, anchor_colour, anchor_alpha))
+            result.append((discs, bridges))
+        self.frame_droplets = frames
+        self._shapes = (now, QTransform(transform), result)
         return result
 
     def _dirty_rect(self) -> QRectF:
+        """What this frame paints, from the discs alone: a bridge lies between its two discs.
+
+        Cheaper than :meth:`shapes`, which only the paint then works out (once).
+        """
+
+        model = self.model
+        if not model.anchors:
+            return QRectF()
+        transform = self._scene_to_view()
+        now = model.now
         left = top = math.inf
         right = bottom = -math.inf
-        for circles, necks in self.shapes():
-            for (x, y), radius, _colour in circles:
-                reach = radius + LEAF_HALO_WIDTH_DP + 2.0
-                left, top = min(left, x - reach), min(top, y - reach)
-                right, bottom = max(right, x + reach), max(bottom, y + reach)
-            for neck, *_rest in necks:
-                box = neck.boundingRect()
-                left, top = min(left, box.left() - 4.0), min(top, box.top() - 4.0)
-                right, bottom = max(right, box.right() + 4.0), max(bottom, box.bottom() + 4.0)
-        if left > right:
-            return QRectF()
+        discs = [(anchor.pos, anchor.radius(now)) for anchor in model.anchors]
+        discs += [(drop.pos(now), drop.radius(now)) for drop in model.drops]
+        for (sx, sy), radius in discs:
+            x = transform.m11() * sx + transform.m21() * sy + transform.dx()
+            y = transform.m12() * sx + transform.m22() * sy + transform.dy()
+            reach = radius + LEAF_HALO_WIDTH_DP + 4.0
+            left, top = min(left, x - reach), min(top, y - reach)
+            right, bottom = max(right, x + reach), max(bottom, y + reach)
         return QRectF(left, top, right - left, bottom - top)
-
-    def _stepped(self, progress: float) -> None:
-        self.progress = progress
-        rect = self._dirty_rect()
-        dirty = rect if self._painted is None else rect.united(self._painted)
-        self._painted = rect
-        opacity = reveal_opacity(progress)
-        for item in self._revealed:
-            item.setOpacity(opacity)
-        if not dirty.isEmpty():
-            self.update(dirty.toAlignedRect())
 
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt API
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        halo = QPen(QColor(MARKER_INK), LEAF_HALO_WIDTH_DP)
-        halo.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        for circles, necks in self.shapes():
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        ink = QColor(MARKER_INK)
+        ratio = self.devicePixelRatioF()
+        for discs, bridges in self.shapes():
             # The ink halo round each droplet first, as round each glyph; the
-            # necks then fill over it where they join. A neck has no halo of its
-            # own: thinning, it would turn into a dark thread.
-            painter.setPen(halo)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            for (x, y), radius, _colour in circles:
-                painter.drawEllipse(QPointF(x, y), radius, radius)
+            # bridges then fill over it where they join. A bridge has no halo
+            # of its own: thinning, it would turn into a dark thread.
+            for (x, y), radius, _colour, alpha in discs:
+                draw_sprite(painter, disc_sprite(ink, radius, ratio, halo=True), x, y, alpha)
+            painter.setOpacity(1.0)
             painter.setPen(Qt.PenStyle.NoPen)
-            for neck, start_colour, end_colour, start, end in necks:
+            for path, start_colour, end_colour, start, end, alpha in bridges:
                 if start_colour == end_colour:
-                    painter.setBrush(start_colour)
+                    painter.setBrush(with_alpha(start_colour, alpha))
                 else:
                     gradient = QLinearGradient(QPointF(*start), QPointF(*end))
-                    gradient.setColorAt(0.0, start_colour)
-                    gradient.setColorAt(1.0, end_colour)
+                    gradient.setColorAt(0.0, with_alpha(start_colour, alpha))
+                    gradient.setColorAt(1.0, with_alpha(end_colour, alpha))
                     painter.setBrush(gradient)
-                painter.drawPath(neck)
-            for (x, y), radius, colour in circles:
-                painter.setBrush(colour)
-                painter.drawEllipse(QPointF(x, y), radius, radius)
+                painter.drawPath(path)
+            for (x, y), radius, colour, alpha in discs:
+                draw_sprite(painter, disc_sprite(colour, radius, ratio, halo=False), x, y, alpha)
+            painter.setOpacity(1.0)
+        if self._painted_frame is not None:
+            self._painted_frame(self.frame_droplets)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
-        if event.type() == QEvent.Type.Resize and watched is self.parentWidget():
+        if watched is not self.parentWidget():
+            return False
+        kind = event.type()
+        if kind == QEvent.Type.Resize:
             self.setGeometry(watched.rect())
+        elif kind in {QEvent.Type.Hide, QEvent.Type.ToolTip}:
+            # A tooltip names the glyph under the pointer: every glyph shows in full first.
+            self.dismiss()
+        elif (kind == QEvent.Type.MouseMove and event.buttons() == Qt.MouseButton.NoButton
+              and self._hidden_at(event.position())):
+            self.dismiss()
         return False
 
-    def dismiss(self) -> None:
-        """End now: the real glyphs show in full."""
+    def moveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        # A scrolling view moves its viewport's children with the picture. The
+        # droplets are placed by the view transform each frame, so the goo
+        # stays on the viewport; moved, it would draw them out of place.
+        super().moveEvent(event)
+        if not self.pos().isNull():
+            self.move(0, 0)
 
-        self._tween.stop()
+    # -- ending ------------------------------------------------------------------------
+
+    def dismiss(self) -> None:
+        """End now: the real glyphs show in full, and the old ones are gone."""
+
+        TICKER.remove(self)
         self._finish()
 
+    def _start(self) -> None:
+        self._running = True
+        parent = self.parentWidget()
+        if parent is not None:
+            self.setGeometry(parent.rect())
+            parent.installEventFilter(self)
+        self.show()
+        self.raise_()
+
     def _finish(self) -> None:
-        for item in self._revealed:
-            # A redraw may already have taken the item out of the scene; setting
-            # a removed item's opacity is harmless.
-            item.setOpacity(1.0)
-        self._revealed = []
+        """The chain ends: every glyph in full, the old ones gone, the model at rest; then idle."""
+
+        if not self._running:
+            return
+        self._running = False
+        cut_short = self.model.busy
+        if self._ended is not None:
+            self._ended(cut_short)
+        TICKER.remove(self)
+        for key in list(self._ghosts):
+            # A cleared scene deletes its items, so the image ends the goo
+            # before it clears the scene.
+            self._drop_ghost(key)
+        # Only the glyphs still coming in: a number fading in at rest (``LabelFade``) goes on.
+        for key in self._dimmed:
+            for item in self._items.get(key, ()):
+                if shiboken6.isValid(item):
+                    item.setOpacity(1.0)
+        self._items = {}
+        self._dimmed = set()
+        self.model.settle(self.model.blobs.values())
         parent = self.parentWidget()
         if parent is not None:
             parent.removeEventFilter(self)
         self.hide()
-        self.deleteLater()
+        # What the next chain starts from, as a new widget once did: a theme may change in between.
+        self._colours = {}
+        self._shapes = None
+        self._painted = None
+        self.frame_droplets = []
 
 
-def neck_path(c1: Point, r1: float, c2: Point, r2: float) -> QPainterPath | None:
-    points = metaball_neck(c1, r1, c2, r2)
-    if points is None:
-        return None
-    p1, h1, h3, p3, p4, h4, h2, p2 = points
-    path = QPainterPath(QPointF(*p1))
-    path.cubicTo(h1[0], h1[1], h3[0], h3[1], p3[0], p3[1])
-    path.lineTo(p4[0], p4[1])
-    path.cubicTo(h4[0], h4[1], h2[0], h2[1], p2[0], p2[1])
+def disc_sprite(colour: QColor, radius: float, ratio: float, *, halo: bool) -> QPixmap:
+    """A droplet's ink halo (``halo``) or its fill, centred in a small transparent picture."""
+
+    steps = max(0, round(radius * _SPRITE_STEPS))
+    key = (colour.rgba(), steps, ratio, halo)
+    sprite = _SPRITES.get(key)
+    if sprite is not None:
+        return sprite
+    if len(_SPRITES) >= _SPRITE_LIMIT:
+        _SPRITES.clear()
+    drawn = steps / _SPRITE_STEPS
+    side = int(math.ceil((drawn + LEAF_HALO_WIDTH_DP + 2.0) * 2.0 * ratio)) + 2
+    sprite = QPixmap(side, side)
+    sprite.setDevicePixelRatio(ratio)
+    sprite.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(sprite)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if halo:
+        painter.setPen(QPen(colour, LEAF_HALO_WIDTH_DP))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+    else:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(colour)
+    centre = side / ratio / 2.0
+    painter.drawEllipse(QPointF(centre, centre), drawn, drawn)
+    painter.end()
+    _SPRITES[key] = sprite
+    return sprite
+
+
+def draw_sprite(painter: QPainter, sprite: QPixmap, x: float, y: float, alpha: float) -> None:
+    half = sprite.width() / sprite.devicePixelRatio() / 2.0
+    painter.setOpacity(alpha)
+    painter.drawPixmap(QPointF(x - half, y - half), sprite)
+
+
+def with_alpha(colour: QColor, alpha: float) -> QColor:
+    out = QColor(colour)
+    out.setAlphaF(max(0.0, min(1.0, alpha)) * colour.alphaF())
+    return out
+
+
+def bridge_path(points: Sequence[Point]) -> QPainterPath:
+    p1a, k1a, wa, k2a, p2a, p2b, k2b, wb, k1b, p1b = (QPointF(*point) for point in points)
+    path = QPainterPath(p1a)
+    path.quadTo(k1a, wa)
+    path.quadTo(k2a, p2a)
+    path.lineTo(p2b)
+    path.quadTo(k2b, wb)
+    path.quadTo(k1b, p1b)
     path.closeSubpath()
     return path
 
 
-def start_goo(
-    view: QGraphicsView,
-    before: Sequence[GooBlob],
-    after: Sequence[GooBlob],
-    items_by_key: dict[str, list[QGraphicsItem]],
-) -> MarkerGoo | None:
-    """Animate the regroup from ``before`` to ``after`` over ``view``'s viewport, if it may.
+def view_area(view: QGraphicsView) -> Callable[[Point], bool]:
+    """Whether a scene point is in ``view``'s viewport, give or take the margin."""
 
-    Only the groups that touch the viewport move; the rest change at once.
+    transform = view.viewportTransform()
+    area = QRectF(view.viewport().rect()).adjusted(-GOO_VIEW_MARGIN_PX, -GOO_VIEW_MARGIN_PX, GOO_VIEW_MARGIN_PX, GOO_VIEW_MARGIN_PX)
+    return lambda point: area.contains(transform.map(QPointF(*point)))
+
+
+def demote_to_ghost(item: QGraphicsItem) -> None:
+    """An old item held in the scene as it fades out is only paint: nothing under the pointer may act on it."""
+
+    item.setData(0, None)
+    item.setToolTip("")
+    item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+    item.setAcceptHoverEvents(False)
+
+
+class LabelFade:
+    """Number labels that change at rest fade: the new ones in, the old ones out (as ghosts).
+
+    Display only, on the shared ticker. ``finish`` shows the new ones in full
+    and removes the old ones; the scene must not be cleared before it.
     """
 
-    if not motion_enabled(view) or not view.isVisible():
-        return None
-    transform = view.viewportTransform()
-    area = QRectF(view.viewport().rect()).adjusted(-24.0, -24.0, 24.0, 24.0)
-    groups = []
-    for group in goo_groups(before, after):
-        points = [group.anchor, *(droplet.end for droplet in group.droplets), *(droplet.start for droplet in group.droplets)]
-        if any(area.contains(transform.map(QPointF(*point))) for point in points):
-            groups.append(group)
-    if not groups or sum(len(group.droplets) for group in groups) > GOO_MAX_DROPLETS:
-        return None
-    revealed = [item for group in groups for key in group.reveals for item in items_by_key.get(key, ())]
-    return MarkerGoo(view.viewport(), groups, view.viewportTransform, revealed)
+    def __init__(self, coming: Sequence[QGraphicsItem], going: Sequence[QGraphicsItem], scene: QGraphicsScene,
+                 duration_ms: float = GOO_CROSSFADE_MS) -> None:
+        self._coming = list(coming)
+        self._going = list(going)
+        self._duration = max(1e-3, duration_ms / 1000.0)
+        self._elapsed = 0.0
+        for item in self._going:
+            if item.scene() is None:
+                scene.addItem(item)
+            demote_to_ghost(item)
+        self._apply()
+        TICKER.add(self)
+
+    @property
+    def settled(self) -> bool:
+        return self._elapsed >= self._duration
+
+    @property
+    def is_animating(self) -> bool:
+        return TICKER.contains(self)
+
+    def step(self, dt: float) -> None:
+        self._elapsed += max(0.0, dt)
+        self._apply()
+
+    def notify_settled(self) -> None:
+        self.finish()
+
+    def _apply(self) -> None:
+        share = smooth(self._elapsed / self._duration)
+        for item in self._coming:
+            if shiboken6.isValid(item):
+                item.setOpacity(share)
+        for item in self._going:
+            if shiboken6.isValid(item):
+                item.setOpacity(1.0 - share)
+
+    def finish(self) -> None:
+        TICKER.remove(self)
+        for item in self._coming:
+            if shiboken6.isValid(item):
+                item.setOpacity(1.0)
+        for item in self._going:
+            if shiboken6.isValid(item) and item.scene() is not None:
+                item.scene().removeItem(item)
+        self._coming, self._going = [], []
 
 
 __all__ = [
-    "GOO_MAX_DROPLETS",
+    "GOO_PARAMS",
+    "ChainEnded",
+    "DropletFrame",
+    "FramePainted",
     "GooBlob",
-    "GooDroplet",
-    "GooGroup",
+    "GooEvent",
+    "GooWatcher",
+    "LabelFade",
     "MarkerGoo",
+    "RegroupStarted",
     "blobs_from_markers",
-    "goo_groups",
-    "metaball_neck",
-    "start_goo",
+    "bridge_path",
+    "demote_to_ghost",
+    "glyph_holds",
+    "items_by_key",
+    "tell",
+    "view_area",
 ]

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 from tomography_session_browser.services.tilt_series_validation import TiltSeriesValidation, validation_for
+from tomography_session_browser.domain.display_names import NOT_RECORDED
 from tomography_session_browser.domain.models import TiltSeries
 from tomography_session_browser.presentation.dashboard.models import (
     TILE_STATUS_COMPLETE,
@@ -40,7 +41,7 @@ def group_tilt_series_frame_text(
         values.append(value)
         seen.add(value)
     if not values:
-        return "unknown"
+        return NOT_RECORDED
     if len(values) <= 3:
         return ", ".join(values)
     return f"{', '.join(values[:3])}, +{len(values) - 3} more"
@@ -87,7 +88,7 @@ def _tilt_series_expected_frame_text(tilt: TiltSeries, validation: TiltSeriesVal
         return str(tilt.mrc_metadata.nz)
     if tilt.sections:
         return str(len(tilt.sections))
-    return "unknown"
+    return NOT_RECORDED
 
 
 def tilt_series_frame_text(tilt: TiltSeries, validation: TiltSeriesValidation | None) -> str:
@@ -104,4 +105,4 @@ def tilt_series_frame_text(tilt: TiltSeries, validation: TiltSeriesValidation | 
         return str(tilt.mrc_metadata.nz)
     if tilt.sections:
         return str(len(tilt.sections))
-    return "unknown"
+    return NOT_RECORDED

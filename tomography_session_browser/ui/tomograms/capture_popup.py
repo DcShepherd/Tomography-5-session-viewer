@@ -96,8 +96,8 @@ class CapturePopup(RowMenu):
         elif page.total > len(page.entries):
             self.note(f"Newest {len(page.entries)} of {page.total} shown")
         self.addSeparator()
-        self.footer("all", "All captures…", self.show_all)
-        contact = self.footer("contact", "Contact sheet (PDF)…", self.contact_sheet)
+        self.footer("all", "All captures", self.show_all)
+        contact = self.footer("contact", "Contact sheet (PDF)", self.contact_sheet)
         contact.setEnabled(bool(self.tab.review_list.ordered_keys) and self.tab.contact_sheet.pending is None)
         if self.tab.contact_sheet.pending is not None:
             action = self.footer("cancel", "Cancel contact sheet export", self.tab.contact_sheet.cancel)

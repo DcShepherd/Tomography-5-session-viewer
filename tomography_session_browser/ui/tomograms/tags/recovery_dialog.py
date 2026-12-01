@@ -46,7 +46,7 @@ class RecoverySheet(MessageSheet[RecoveryAction]):
             name = ElidedLabel(project.path.name, parent=row)
             name.setTextFormat(Qt.TextFormat.PlainText)
             heading.addWidget(name, 1)
-            save = link_button("Save As…", row)
+            save = link_button("Save as", row)
             save.setAccessibleName(f"Save {project.path} as")
             save.setEnabled(project.can_save_as)
             save.clicked.connect(lambda _checked=False, key=project.key: self.save_project(key))

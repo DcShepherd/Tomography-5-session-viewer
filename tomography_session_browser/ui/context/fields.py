@@ -14,7 +14,10 @@ from tomography_session_browser.ui.tomograms.folding_section import FoldingSecti
 from tomography_session_browser.ui.widgets.copy_feedback import CopyFeedback
 from tomography_session_browser.ui.widgets.elided_label import ElidedLabel
 from tomography_session_browser.ui.widgets.metadata_callout import MetadataCallout
+from tomography_session_browser.ui.widgets.metadata_panel import NO_INDENT, KeyLabel
 from tomography_session_browser.ui.widgets.metadata_text import display_value
+from tomography_session_browser.ui.icons import icon_size, set_themed_icon
+from tomography_session_browser.presentation.design_tokens import CONTROL_HEIGHT, ICON_STANDARD
 
 
 def text_label(text: str, parent: QWidget, name: str = 'metaPlain') -> QLabel:
@@ -27,8 +30,19 @@ def text_label(text: str, parent: QWidget, name: str = 'metaPlain') -> QLabel:
     return label
 
 
+def key_label(text: str, parent: QWidget) -> KeyLabel:
+    """A key in the Context key column; ``align_to`` puts it on its value's baseline."""
+
+    key = KeyLabel(display_value(text), parent)
+    key.setTextFormat(Qt.TextFormat.PlainText)
+    key.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return key
+
+
 def section(title: str, parent: QWidget) -> QLabel:
-    return text_label(title.upper(), parent, 'metaSection')
+    label = text_label(title.upper(), parent, 'metaSection')
+    label.setIndent(NO_INDENT)  # on the pane's left edge despite its padding (polish batch 8, A1)
+    return label
 
 
 def copy_button(value: str, parent: QWidget, *, label: str = 'Copy') -> QToolButton:
@@ -49,14 +63,17 @@ def value_row(value: ContextValue, parent: QWidget) -> QWidget:
     layout.setSpacing(SPACE_XS)
     line = QHBoxLayout()
     line.setContentsMargins(0, 0, 0, 0)
-    key = text_label(value.label, row, 'metaKey')
-    key.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-    line.addWidget(key)
+    # The panel's row spacing, so the values share the panel's value edge (polish batch 8, A1).
+    line.setSpacing(SPACE_S)
+    # The Context label column (D9 V3.3): the same width as the panel's rows.
+    key = key_label(value.label, row)
+    line.addWidget(key, 0, Qt.AlignmentFlag.AlignTop)
     label = text_label(value.display, row, 'metaValue')
     label.setToolTip(value.detail)
     label.setAccessibleDescription(value.detail)
     label.setProperty('valueState', value.state)
-    line.addWidget(label, 1)
+    line.addWidget(label, 1, Qt.AlignmentFlag.AlignTop)
+    key.align_to(label)
     layout.addLayout(line)
     if value.qualifier and value.state != 'recorded':
         layout.addWidget(text_label(value.qualifier, row, 'metaValueDetail'))
@@ -89,16 +106,23 @@ def file_row(file: ContextFile, parent: QWidget) -> QWidget:
     row = QWidget(parent)
     layout = QHBoxLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(SPACE_XS)
-    layout.addWidget(QLabel(file.label, row))
-    path = ElidedLabel(file.path.name or str(file.path), parent=row, prefer_full_width=True)
+    # The key column and the value edge, as every Context row (polish batch 8, A1).
+    layout.setSpacing(SPACE_S)
+    key = key_label(file.label, row)
+    layout.addWidget(key)
+    path = ElidedLabel(file.name or file.path.name or str(file.path), parent=row, prefer_full_width=True)
     path.setToolTip(str(file.path))
     path.setAccessibleName(str(file.path))
+    path.setObjectName('metaValuePath')
     layout.addWidget(path, 1)
     actions = link_button(parent=row)
-    # U+2026 is in the UI font; '⋯' fell back to a symbol font as three
-    # pixel-sized dots above the text line.
-    actions.setText('…')
+    # The three-line menu icon, as every row menu (polish batch 5, P-2).
+    actions.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+    set_themed_icon(actions, "menu")
+    actions.setIconSize(icon_size(ICON_STANDARD))
+    # A 28 px square, so the icon sits in its centre (polish batch 6, D4).
+    actions.setFixedSize(CONTROL_HEIGHT, CONTROL_HEIGHT)
+    actions.setToolTip('File actions')
     actions.setAccessibleName(f'File actions for {file.label}: {file.path}')
     actions.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     actions.setProperty("menuIndicator", "none")
@@ -106,7 +130,7 @@ def file_row(file: ContextFile, parent: QWidget) -> QWidget:
     add_path_actions(menu, file.path, file.path.name)
     if not file.path.is_absolute():
         menu.actions()[0].setEnabled(False)
-        menu.actions()[0].setToolTip('The source folder is not loaded; this recorded path is relative.')
+        menu.actions()[0].setToolTip('The source folder is not loaded; this recorded path is relative')
     actions.setMenu(menu)
     layout.addWidget(actions)
     return row

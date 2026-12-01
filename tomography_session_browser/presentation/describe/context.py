@@ -28,6 +28,7 @@ from tomography_session_browser.presentation.describe.summary import sessions_su
 from tomography_session_browser.presentation.read_times import SourceReadTimes
 from tomography_session_browser.presentation.project_tree import ProjectTreeGroup
 from tomography_session_browser.presentation.scopes import LinkedSampleGroup
+from tomography_session_browser.presentation.stack_choice import STACK_SECTIONS, stack_lines
 from tomography_session_browser.presentation.workspace import (
     Workspace,
     atlas_display_key,
@@ -104,7 +105,8 @@ class ContextDescriber:
         """The panel's text for ``value``: every description goes through here.
 
         ``describes_page_item`` says the page beside the panel already titles
-        ``value`` and carries its status pill and its Linked strip. The text
+        ``value``, its list row (or one-row selector) carries its status, and
+        the page carries its Linked strip. The text
         then leaves out the Status row, and the atlas section when the strip's
         Atlas jump offers the one atlas it would name.
         """
@@ -118,6 +120,10 @@ class ContextDescriber:
             selected_samples=frozenset(sample.id for session in self._workspace.sessions
                                        if session.found_by == TypeFoundBy.SELECTION for sample in session.samples),
         )
+        if isinstance(value, TiltSeries) and (stacks := stack_lines(value, self._workspace)):
+            blocks = [text]
+            emit_section(blocks, STACK_SECTIONS[len(stacks) > 1], stacks)
+            text = "\n".join(blocks)
         if isinstance(value, Session | Sample | LinkedSampleGroup):
             # A scope's summary is its source folders and settings; which atlas
             # it has is the Atlas card's and the Atlas tab's to say.

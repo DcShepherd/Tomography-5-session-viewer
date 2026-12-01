@@ -20,11 +20,12 @@ from typing import Final
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QAbstractButton, QLineEdit, QWidget
 
-from tomography_session_browser.presentation.design_tokens import DARK_PALETTE
+from tomography_session_browser.presentation.design_tokens import DARK_PALETTE, ICON_STANDARD
 
 _ICON_DIR: Final[Path] = Path(__file__).resolve().parent.parent / "assets" / "icons"
-_DEFAULT_SIZE: Final[int] = 18
+_DEFAULT_SIZE: Final[int] = ICON_STANDARD
 _DEFAULT_COLOR: str = DARK_PALETTE.icon
 
 _pixmap_cache: dict[tuple[str, str, int, float], QPixmap] = {}
@@ -42,6 +43,41 @@ def _svg_source(name: str) -> str:
 
     svg_path = _ICON_DIR / f"{name}.svg"
     return svg_path.read_text(encoding="utf-8") if svg_path.exists() else _missing_svg()
+
+
+def icon_size(size: int) -> QSize:
+    """A square icon size from the named set (``design_tokens.ICON_*``)."""
+
+    return QSize(size, size)
+
+
+#: A button whose icon follows the theme names it here (``set_themed_icon``).
+THEMED_ICON_PROPERTY: Final[str] = "themedIcon"
+
+
+def set_themed_icon(button: QAbstractButton, name: str, size: int = ICON_STANDARD) -> None:
+    """Give ``button`` the icon ``name``; ``refresh_themed_icons`` redraws it on a theme switch.
+
+    The caller sets the icon size (``setIconSize(icon_size(ICON_*))``).
+    """
+
+    button.setProperty(THEMED_ICON_PROPERTY, name)
+    button.setIcon(themed_icon(name, size=size))
+
+
+def refresh_themed_icons(root: QWidget) -> None:
+    """Redraw, in the current theme's icon colour, every ``set_themed_icon`` button under ``root``,
+    and every field icon ``ui.widgets.field`` named."""
+
+    for button in root.findChildren(QAbstractButton):
+        name = button.property(THEMED_ICON_PROPERTY)
+        if name:
+            button.setIcon(themed_icon(str(name), size=button.iconSize().width()))
+    for field in root.findChildren(QLineEdit):
+        for action in field.actions():
+            name = action.property(THEMED_ICON_PROPERTY)
+            if name:
+                action.setIcon(themed_icon(str(name)))
 
 
 def themed_icon(name: str, *, color: str | None = None, size: int = _DEFAULT_SIZE) -> QIcon:

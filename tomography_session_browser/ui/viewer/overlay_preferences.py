@@ -19,10 +19,13 @@ from tomography_session_browser.ui.viewer.constants import (
     ATLAS_LOD_CLUSTER,
     ATLAS_LOD_DEFAULTS,
     ATLAS_LOD_LABELS,
+    NAME_TAGS,
+    OVERLAY_DEFAULT_OFF,
     OVERLAY_MARKER_TYPES,
     OVERLAY_SECTIONS,
     ROWLESS_MARKER_TYPE_ROWS,
 )
+from tomography_session_browser.presentation.marker_palette import MarkerShape, marker_shape
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +52,8 @@ class OverlayPreferences:
 
 
 STANDARD = OverlayPreferences(
-    marker_types=frozenset(OVERLAY_MARKER_TYPES),
+    # Name tags start off (owner decision, 1 Dec 2026): the numbers name each position.
+    marker_types=frozenset(OVERLAY_MARKER_TYPES) - OVERLAY_DEFAULT_OFF,
     lod=frozenset(key for key, on in ATLAS_LOD_DEFAULTS.items() if on),
 )
 POSITIONS_ONLY = OverlayPreferences(
@@ -126,7 +130,22 @@ def unavailable_marker_types(markers: Iterable[ImageMarker]) -> frozenset[str]:
         unavailable.add(MarkerType.CAMERA_FOV)
     if MarkerType.BATCH_LABEL not in present:
         unavailable.add(MarkerType.BATCH_LABEL)
+    if not any(has_name_tag(marker) for marker in markers):
+        unavailable.add(NAME_TAGS)
     return frozenset(unavailable)
+
+
+def has_name_tag(marker: ImageMarker) -> bool:
+    """Whether ``marker`` is drawn as a batch ring that can carry a name tag (``batch_ring``)."""
+
+    return (
+        marker_shape(marker.marker_type) is MarkerShape.RING
+        and bool(marker.label)
+        and marker.x is not None
+        and marker.y is not None
+        and marker.bbox is None
+        and not marker.polygon
+    )
 
 
 @dataclass(frozen=True, slots=True, eq=False)

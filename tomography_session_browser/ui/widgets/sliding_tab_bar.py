@@ -19,13 +19,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionTab, QTabBar, QWidget
 import shiboken6
 
+from tomography_session_browser.ui.widgets.focus_ring import OWN_RING_PROPERTY, ring_colour, ring_path
 from tomography_session_browser.ui.motion import MOTION_MICRO, MOTION_SMALL, Spring, SpringSpec, blend, motion_enabled
-from tomography_session_browser.ui.motion.colors import css_colour
 from tomography_session_browser.ui.theme import current_palette
 from tomography_session_browser.presentation.design_tokens import RADIUS_CONTROL
 
@@ -56,7 +56,10 @@ class SlidingTabBar(QTabBar):
         self.currentChanged.connect(self._on_current_changed)
         #: Called when Qt, not the keyboard, gives this bar focus.
         self.focus_fallback: Callable[[], None] | None = None
+        self.setProperty(OWN_RING_PROPERTY, True)
         self._focus_from_keyboard = False
+        #: The width the chrome fits the bar to while the tabs stretch (L3); None is natural.
+        self.fitted_width: int | None = None
         app = QApplication.instance()
         if isinstance(app, QApplication):
             app.focusChanged.connect(self._focus_changed)
@@ -68,6 +71,31 @@ class SlidingTabBar(QTabBar):
                     spring.reset(spring.value)
 
         self.destroyed.connect(_stop)
+
+    # -- the fitted width -----------------------------------------------------
+
+    def set_fitted_width(self, width: int) -> None:
+        """Stretch the tabs to ``width`` (with ``setExpanding``); None, before the first fit, is natural.
+
+        QTabWidget sizes its bar from ``sizeHint``; the minimum is unchanged, so
+        the window's minimum width does not grow with the tabs.
+        """
+
+        if width != self.fitted_width:
+            self.fitted_width = width
+            self.updateGeometry()
+
+    def _gap_after(self, index: int) -> int:
+        """The gap a tab leaves before the next; the last tab fills to the bar's
+        edge, flush as the first starts (27 Nov 2026)."""
+
+        return 0 if index == self.count() - 1 else TAB_GAP_PX
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        hint = super().sizeHint()
+        if self.fitted_width is not None and self.fitted_width > hint.width():
+            hint.setWidth(self.fitted_width)
+        return hint
 
     # -- the underline --------------------------------------------------------
 
@@ -81,7 +109,7 @@ class SlidingTabBar(QTabBar):
         rect = self.tabRect(index)
         if index < 0 or not rect.isValid():
             return None
-        return float(rect.left()), float(rect.right() + 1 - TAB_GAP_PX)
+        return float(rect.left()), float(rect.right() + 1 - self._gap_after(index))
 
     def _place_if_resting(self) -> None:
         """At rest the underline simply sits under the current tab.
@@ -204,23 +232,23 @@ class SlidingTabBar(QTabBar):
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
         palette = current_palette()
         resting, lifted, hover_fill = QColor(palette.surface), QColor(palette.background), QColor(palette.surface_alt)
-        focus_fill = css_colour(palette.accent_soft)
         painter = QPainter(self)
         style = self.style()
         for index in range(self.count()):
             tab_rect = self.tabRect(index)
-            rect = tab_rect.adjusted(0, 0, -TAB_GAP_PX, 0)
+            rect = tab_rect.adjusted(0, 0, -self._gap_after(index), 0)
             if not tab_rect.intersects(event.rect()):
                 continue
             selected = min(1.0, max(0.0, self._selected_progress(index)))
             hovered = self.hover_progress(index) * (1.0 - selected) if self.isTabEnabled(index) else 0.0
             painter.fillRect(rect, blend(blend(resting, hover_fill, hovered), lifted, selected))
             if index == self.currentIndex() and self.hasFocus():
-                painter.fillRect(rect, focus_fill)  # the keyboard-focus fill the sheet drew
+                # The app's focus ring, inside the tab (tabs touch; batch 3).
+                # The bar holds focus only when the keyboard brought it.
                 painter.save()
-                painter.setPen(QPen(QColor(palette.link_text), 2.0))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(QRectF(rect).adjusted(2, 2, -2, -2), RADIUS_CONTROL, RADIUS_CONTROL)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.fillPath(ring_path(QRectF(rect).adjusted(2, 2, -2, -2), RADIUS_CONTROL, inside=True),
+                                 ring_colour(self))
                 painter.restore()
             option = QStyleOptionTab()
             self.initStyleOption(option, index)

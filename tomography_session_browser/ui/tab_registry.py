@@ -24,7 +24,8 @@ if TYPE_CHECKING:
     from tomography_session_browser.ui.window_parts.contracts import WindowParts, WindowUi
 
 
-def create_summary_tab(label: TabKey, ui: WindowUi, parts: WindowParts, page: QWidget) -> SessionDashboard:
+def create_summary_tab(label: TabKey, ui: WindowUi, parts: WindowParts, page: QWidget,
+                       list_slot: QWidget | None = None) -> SessionDashboard:
     ui.session_dashboard = SessionDashboard(page)
     def connect_summary() -> None:
         ui.session_dashboard.navigate_requested.connect(parts.dashboard.navigate_to_tab)
@@ -42,17 +43,18 @@ def create_summary_tab(label: TabKey, ui: WindowUi, parts: WindowParts, page: QW
     return ui.session_dashboard
 
 
-def create_image_tab(label: TabKey, ui: WindowUi, parts: WindowParts, page: QWidget) -> ViewerTab:
+def create_image_tab(label: TabKey, ui: WindowUi, parts: WindowParts, page: QWidget,
+                     list_slot: QWidget | None = None) -> ViewerTab:
+    assert list_slot is not None
     display_label = ENTITY_DISPLAY_LABELS.get(label, label)
     viewer_tab = ViewerTab(
         f"Open a session to browse {display_label.lower()} previews.",
+        list_slot=list_slot,
         entity_icon=TAB_ICONS[label],
-        show_list=True,
         protected_roots=lambda: parts.shell.state.review.workspace.source_roots,
         show_tilt_controls=label == TabKey.TILT_SERIES,
         on_item_selected=parts.viewers.viewer_item_selected,
         on_frame_changed=parts.context.viewer_frame_changed,
-        tilt_angle_for=parts.viewers.tilt_angle_for,
         on_marker_selected=parts.viewers.viewer_marker_selected,
         on_marker_opened=parts.viewers.viewer_marker_opened,
         on_cluster_member_activated=parts.navigation.atlas_cluster_member_activated
@@ -64,7 +66,7 @@ def create_image_tab(label: TabKey, ui: WindowUi, parts: WindowParts, page: QWid
         status_segments={
             TabKey.ATLAS: ("missing",),
             TabKey.OVERVIEW: ("with-acquisitions", "no-acquisitions"),
-            TabKey.SEARCH_MAP: ("failed", "incomplete", "complete"),
+            TabKey.SEARCH_MAP: ("failed", "incomplete", "complete", "no-acquisitions"),
         }.get(label, ("failed", "complete")),
         # Exposure areas are chosen on a batch position, and only there (D9).
         show_exposure_chooser=label == TabKey.BATCH_POSITION,
@@ -86,14 +88,16 @@ def create_image_tab(label: TabKey, ui: WindowUi, parts: WindowParts, page: QWid
     return viewer_tab
 
 
-def create_tomogram_tab(label: TabKey, ui: WindowUi, parts: WindowParts, page: QWidget) -> TomogramTab:
+def create_tomogram_tab(label: TabKey, ui: WindowUi, parts: WindowParts, page: QWidget,
+                        list_slot: QWidget | None = None) -> TomogramTab:
+    assert list_slot is not None
     state = parts.shell.state
     navigation = TomogramNavigation(parts)
     from tomography_session_browser.ui.window_parts.tag_projects import TagProjects
     parts.tag_projects = TagProjects(parts.shell.window, lambda: ui.tomogram_tab.protected_roots())
     parts.tag_projects.loaded_sources = lambda: state.review.workspace.processing_sources
     parts.viewers.atlas_overlay.tags_provider = parts.tag_projects.atlas_tags
-    tab = TomogramTab(settings=state.review.settings, save_settings=state.review.save_settings,
+    tab = TomogramTab(list_slot=list_slot, settings=state.review.settings, save_settings=state.review.save_settings,
                       review_state=state.review.tomogram_review,
                       navigation_actions_for=navigation.actions, tag_projects=parts.tag_projects,
                       protected_roots=lambda: state.review.workspace.source_roots, parent=page)
@@ -141,12 +145,16 @@ class TabSpec:
     key: TabKey
     label: str
     #: Builds the tab's content as a child of ``page``, which is already in
-    #: the tab widget and the window.
-    factory: Callable[[TabKey, WindowUi, WindowParts, QWidget], SessionDashboard | ViewerTab | TomogramTab]
+    #: the tab widget and the window, and its list in ``list_slot``, its slot
+    #: of the work area's list column (None for a tab with no list).
+    factory: Callable[[TabKey, WindowUi, WindowParts, QWidget, QWidget | None],
+                      SessionDashboard | ViewerTab | TomogramTab]
+    #: The tab has a list in the work area's list column (list column D1).
+    has_list: bool = True
 
 
 TAB_SPECS: tuple[TabSpec, ...] = (
-    TabSpec(TabKey.SESSION, ENTITY_DISPLAY_LABELS[TabKey.SESSION], create_summary_tab),
+    TabSpec(TabKey.SESSION, ENTITY_DISPLAY_LABELS[TabKey.SESSION], create_summary_tab, has_list=False),
     *(TabSpec(key, ENTITY_DISPLAY_LABELS[key], create_image_tab) for key in (
         TabKey.ATLAS, TabKey.OVERVIEW, TabKey.SEARCH_MAP, TabKey.SEARCH,
         TabKey.BATCH_POSITION, TabKey.TILT_SERIES,

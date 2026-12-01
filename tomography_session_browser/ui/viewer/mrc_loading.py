@@ -2,19 +2,22 @@
 from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
+import itertools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtGui import QImage
 from tomography_session_browser.domain.identity import entity_key_text
+from tomography_session_browser.parsers.mrc_parser import is_mrc_stack_path
+from tomography_session_browser.services.frame_count import display_frame_count
 from tomography_session_browser.services.preview_sources import PreviewSources
 from tomography_session_browser.presentation.empty_states import missing_preview_state
 from tomography_session_browser.presentation.viewer_items import missing_image_state
 import logging
 LOGGER = logging.getLogger("tomography_session_browser.ui.image_viewer")
 from tomography_session_browser.ui.viewer.constants import FIRST_ZOOM_PREVIEW_DIMENSION, MAX_PREVIEW_DIMENSION, MRC_JPEG_FALLBACK_GRACE_MS, PYRAMID_LEVELS
-from tomography_session_browser.ui.viewer.list_rows import warning_tooltip
+from tomography_session_browser.ui.viewer.frame_requests import FrameRequest, on_the_way
+from tomography_session_browser.ui.viewer.list_rows import brief_status, warning_tooltip
 from tomography_session_browser.ui.viewer.preview_cache import CachedPreview
 from tomography_session_browser.ui.viewer.preview_image import source_image_size_for_item
 from tomography_session_browser.ui.viewer.preview_scheduler import cached_preview, preview_scheduler
@@ -34,8 +37,8 @@ class RasterRequest:
 
 
 class MrcLoadSignals(QObject):
-    loaded = Signal(int, Path, int, QImage, int, list, int, int)
-    failed = Signal(int, Path, int, int, list)
+    loaded = Signal(object, object)
+    failed = Signal(object, object)
     raster_loaded = Signal(object, object)
 
 
@@ -53,6 +56,12 @@ class PreviewLoader:
     Built before the tab's other parts, which it reaches through
     ``view.parts``. The tab's own slots receive the worker results
     (``mrc_signals``) and pass them here.
+
+    Two requests say which stack frame is shown next. ``wanted`` is what the
+    handle asks for. ``in_flight`` is what the scheduler decodes now: one runs,
+    and the latest wanted frame waits for it. A step (key, drag, wheel) lets a
+    decode that is on the way finish, so images appear while a key is held. A
+    jump (a new row, ``select_frame``, a restored frame, zoom detail) replaces it.
     """
 
     def __init__(self, view: ViewerTab, *, frames_share_zoom: bool = False) -> None:
@@ -65,13 +74,21 @@ class PreviewLoader:
         self.current_fallback: Path | None = None
         self.displayed_path: Path | None = None
         self.displayed_slice_index: int | None = None
+        #: The detail at which the displayed stack frame was decoded.
+        self.displayed_max_size = 0
         self.current_mrc_max_size = MAX_PREVIEW_DIMENSION
+        #: The row load: a raster result of an earlier one is dropped.
         self.request_id = 0
-        self.pending_fallback_request: tuple[int, Path, int, Path, tuple[str, int, int | None]] | None = None
+        self.wanted: FrameRequest | None = None
+        #: The request sent last, and the scheduler's generation then (see ``in_flight``).
+        self.sent: tuple[FrameRequest, int] | None = None
+        self.frame_request_ids = itertools.count(1)
+        #: A frame of this stack was shown since its row was loaded.
+        self.frame_shown = False
+        #: The stack, and the JPEG to show if no frame of it arrives in time. It belongs to the row load.
+        self.pending_fallback_request: tuple[Path, Path] | None = None
         self.native_size = 0
         self.outgoing_image_stale = False
-        self.loading_frame = False
-        self.requested_slice_index = 0
         self.mrc_signals = MrcLoadSignals()
         self.fallback_debounce = QTimer(view)
         self.fallback_debounce.setSingleShot(True)
@@ -95,14 +112,141 @@ class PreviewLoader:
         self.displayed_slice_index = None
         self.current_mrc_max_size = MAX_PREVIEW_DIMENSION
         self.request_id += 1
-        self.loading_frame = False
+        self.retire_frames()
+        self.view.parts.frame_scrubber.forget_publication()
+
+    @property
+    def in_flight(self) -> FrameRequest | None:
+        """The frame being decoded, or None.
+
+        A scheduler reset drops every listener, so what was sent before it
+        never arrives: waiting for it would lock the scrubber.
+        """
+
+        if self.sent is None or self.sent[1] != preview_scheduler().generation:
+            return None
+        return self.sent[0]
+
+    def set_in_flight(self, request: FrameRequest | None) -> None:
+        self.sent = None if request is None else (request, preview_scheduler().generation)
+
+    def withdraw(self) -> None:
+        """The frame being decoded is not wanted any more."""
+
+        if self.sent is not None:
+            self.sent = None
+            preview_scheduler().cancel(self.mrc_signals)
+
+    def retire_frames(self) -> None:
+        """The row, its scope or the workspace is replaced: no frame is asked for."""
+
+        self.withdraw()
+        self.wanted = None
+        self.frame_shown = False
+        self.stop_grace()
+
+    def stop_grace(self) -> None:
+        self.fallback_debounce.stop()
+        self.pending_fallback_request = None
+
+    def step(self, index: int) -> None:
+        """The handle moved to ``index``: show it, and the frames on the way that arrive in time."""
+
+        self.ask(index, jump=False)
+
+    def jump(self, index: int) -> None:
+        """Show frame ``index`` of the stack next, whatever is being decoded."""
+
+        count = self.known_frame_count_for_path(self.current_path)
+        if count and not self.frame_shown:
+            self.view.parts.frame_scrubber.set_stack(count, readable=count > 1)
+        self.ask(index, jump=True)
+
+    def ask(self, index: int, *, jump: bool) -> None:
+        path = self.current_path
+        if path is None or not is_mrc_stack_path(path):
+            return
+        wanted = self.want(path, max(0, min(index, self.view.slice_slider.maximum())))
+        running = self.in_flight
+        if self.is_displayed(wanted):
+            self.withdraw()
+        elif not self.install_cached(wanted):
+            useful = running is not None and (
+                running.key == wanted.key or (not jump and self.is_on_the_way(running, wanted)))
+            if not useful:
+                self.send(wanted)
+        self.view.parts.frame_scrubber.refresh()
+
+    def want(self, path: Path, index: int) -> FrameRequest:
+        self.wanted = FrameRequest(next(self.frame_request_ids), path, index, self.current_mrc_max_size)
+        self.view.parts.frame_scrubber.set_wanted(index)
+        return self.wanted
+
+    def is_displayed(self, request: FrameRequest) -> bool:
+        return (self.frame_shown and self.displayed_max_size == request.max_size
+                and self.view.parts.frame_scrubber.displayed_frame_index() == request.index)
+
+    def is_on_the_way(self, request: FrameRequest, wanted: FrameRequest) -> bool:
+        displayed = self.view.parts.frame_scrubber.displayed_frame_index() if self.frame_shown else None
+        return on_the_way(request, wanted=wanted, displayed_index=displayed)
+
+    def install_cached(self, request: FrameRequest) -> bool:
+        """Show ``request`` at once if it is decoded: no worker and no blank
+        canvas, and the dissolve armed for an item change still plays."""
+
+        cached = cached_preview(request.key)
+        if cached is None:
+            return False
+        self.outgoing_image_stale = False
+        self.withdraw()
+        self.set_in_flight(request)
+        self.mrc_loaded(request, cached)
+        return True
+
+    def send(self, request: FrameRequest) -> None:
+        """Decode ``request`` off the GUI thread; it replaces the one being decoded."""
+
+        self.set_in_flight(request)
+        if not self.view.viewer.has_image():
+            # Loading is the canvas's to say, not an exception worth a footer,
+            # and the page that explained a failed frame describes it no more.
+            self.view.parts.list_pane.clear_empty_state_override()
+            self.view.parts.list_pane.set_status_text("")
+            if self.current_fallback is None:
+                self.view.viewer.clear("Loading MRC preview…")
+                self.view.export_image_button.setEnabled(False)
+        signals = self.mrc_signals
+
+        def receive(result: CachedPreview) -> None:
+            emit_if_open(signals.failed if result.image.isNull() else signals.loaded, request, result)
+
+        preview_scheduler().request(request.key, client=signals, receive=receive)
+
+    def drop_unsent(self) -> None:
+        """The tab is left: a wanted frame that was not sent is given up.
+
+        The handle goes to the frame being decoded, which may still finish for
+        this row. If a scheduler reset lost that one, it goes to the displayed frame.
+        """
+
+        if self.wanted is None or self.sent is None:
+            return
+        running = self.in_flight
+        if running is None:
+            self.sent = None
+            index = self.view.parts.frame_scrubber.displayed_frame_index()
+            if index is not None:
+                self.want(self.wanted.path, index)
+        elif running.key != self.wanted.key:
+            self.wanted = running
+            self.view.parts.frame_scrubber.set_wanted(running.index)
+        self.view.parts.frame_scrubber.refresh()
 
     def load_detail_level(self, max_size: int) -> None:
         """Decode the current frame again, ``max_size`` pixels across: a zoom wants more detail."""
 
         self.current_mrc_max_size = max_size
-        if self.current_path is not None:
-            self.load_path(self.current_path, self.current_fallback, self.view.slice_slider.value())
+        self.jump(self.view.slice_slider.value())
 
     def discard_outgoing_image(self) -> None:
         """Blank the canvas while a decode is awaited for another item.
@@ -114,18 +258,14 @@ class PreviewLoader:
         if not self.outgoing_image_stale:
             return
         self.outgoing_image_stale = False
-        self.view.viewer.clear("Loading preview...")
+        self.view.viewer.clear("Loading preview…")
         self.displayed_path = None
         self.displayed_slice_index = None
         self.view.parts.canvas_controls.update_image_badge()
         self.view.parts.canvas_controls.update_scale_bar()
-        self.view.parts.frame_scrubber.update_frame_label(self.view.slice_slider.maximum() + 1)
-        self.view.parts.frame_scrubber.notify_frame_changed(self.view.slice_slider.maximum() + 1)
 
     def load_value(self, value: Any, slice_index: int, *, restore_frame: bool = False) -> None:
-        self.view.parts.frame_scrubber.cancel_pending()
-        self.loading_frame = False
-        preview_scheduler().cancel(self.mrc_signals)
+        self.retire_frames()
         preview_scheduler().cancel((self.mrc_signals, "raster"))
         self.request_id += 1
         self.native_size = 0
@@ -166,7 +306,8 @@ class PreviewLoader:
             self.view.parts.canvas_controls.update_image_badge()
             # The page says it; the line under the canvas would only say it again.
             self.view.parts.list_pane.set_status_text("")
-            self.view.parts.frame_scrubber.set_slice_state(1, 0, valid_stack=False)
+            self.view.parts.frame_scrubber.set_stack(1, readable=False)
+            self.view.parts.frame_scrubber.refresh()
             self.view.parts.list_pane.show_empty_state(
                 missing_image_state(value)
                 or missing_preview_state(
@@ -187,11 +328,12 @@ class PreviewLoader:
         return prepared if prepared is not None else self.sources_for(value)
 
     def load_path(self, path: Path, fallback: Path | None, slice_index: int) -> None:
-        if path.suffix.lower() == ".mrc":
+        if is_mrc_stack_path(path):
             self.load_mrc_path(path, fallback, slice_index)
             return
         self.request_id += 1
         self.request_raster(path, mode="image")
+        self.view.parts.frame_scrubber.refresh()
 
     def request_raster(self, path: Path, *, mode: Literal["image", "delayed", "failed"], warnings: list[str] | None = None) -> None:
         request = RasterRequest(self.request_id, self.current_path, self.view.slice_slider.value(), path, mode, tuple(warnings or ()))
@@ -210,8 +352,8 @@ class PreviewLoader:
         path, mode = request.path, request.mode
         if request_id != self.request_id or primary != self.current_path:
             return
-        if mode != "image" and index != self.view.slice_slider.value():
-            return
+        if mode == "failed" and (self.in_flight is not None or (self.wanted is not None and index != self.wanted.index)):
+            return  # The reviewer has gone to another frame since this one failed.
         if mode == "delayed" and self.displayed_path == primary:
             return
         warnings = list(request.warnings) + preview.warnings
@@ -242,11 +384,13 @@ class PreviewLoader:
         self.view.parts.canvas_controls.update_image_badge()
         self.view.parts.canvas_controls.update_scale_bar()
         if mode == "image":
-            self.view.parts.frame_scrubber.set_slice_state(1, 0, valid_stack=False)
-        else:
-            self.loading_frame = mode == "delayed"
+            self.view.parts.frame_scrubber.set_stack(1, readable=False)
+        elif mode == "delayed":
             count = self.known_frame_count_for_path(primary) or 1
-            self.view.parts.frame_scrubber.set_slice_state(count, index, valid_stack=mode == "delayed" and count > 1)
+            self.view.parts.frame_scrubber.set_stack(count, readable=count > 1)
+        else:
+            self.offer_other_frames()
+        self.view.parts.frame_scrubber.refresh()
         caption = {"image": "Image", "delayed": "Loading MRC preview · JPEG fallback", "failed": "JPEG fallback · MRC unavailable"}[mode]
         tooltip = self.view.parts.list_pane.path_status_tooltip(caption, path, warnings=warnings)
         if mode != "image":
@@ -255,77 +399,42 @@ class PreviewLoader:
             self.view.parts.list_pane.compact_path_status(caption, path, warnings=warnings),
             tooltip=tooltip,
             tone="warn" if warnings or mode == "failed" else "",
+            # With no image, the page that explains it already has the path and the warnings.
+            brief=brief_status("MRC unavailable" if mode == "failed" else "", warnings) if self.view.viewer.has_image() else "",
         )
         self.view.parts.list_pane.refresh_empty_state_panel()
 
     def load_mrc_path(self, path: Path, fallback: Path | None, slice_index: int) -> None:
-        self.fallback_debounce.stop()
-        self.pending_fallback_request = None
+        """Load a row's stack and show its frame ``slice_index``; a JPEG may stand in while it decodes."""
+
+        self.stop_grace()
         frame_count = self.known_frame_count_for_path(path)
-        clamped_index = max(0, min(slice_index, frame_count - 1)) if frame_count else max(0, slice_index)
-        self.loading_frame = True
-        self.requested_slice_index = clamped_index
-        self.view.parts.frame_scrubber.set_slice_state(frame_count or 1, clamped_index, valid_stack=(frame_count or 0) > 1)
-        logical_key = self.logical_image_key(path, clamped_index)
-        self.request_id += 1
-        request_id = self.request_id
-        cached = cached_preview((path, clamped_index, self.current_mrc_max_size))
-        if cached is not None:
-            # Already decoded: no worker, no blank canvas, and the dissolve
-            # armed for an item change still plays.
-            self.outgoing_image_stale = False
-            self.view.parts.frame_scrubber.set_slice_state(cached.slice_count, clamped_index, valid_stack=cached.slice_count > 1)
-            self.mrc_loaded(request_id, path, clamped_index, cached.image, cached.slice_count,
-                            cached.warnings, cached.estimated_bytes, cached.source_max)
-            return
-        self.discard_outgoing_image()
-        if fallback is not None:
-            self.pending_fallback_request = (request_id, path, clamped_index, fallback, logical_key)
-            # Loading is the canvas's to say, not an exception worth a footer.
+        index = max(0, min(slice_index, frame_count - 1)) if frame_count else max(0, slice_index)
+        self.view.parts.frame_scrubber.set_stack(frame_count or 1, readable=(frame_count or 0) > 1)
+        wanted = self.want(path, index)
+        if not self.install_cached(wanted):
+            self.discard_outgoing_image()
             self.view.parts.list_pane.set_status_text("")
-            self.fallback_debounce.start()
-        elif self.view.viewer.has_image():
-            self.view.parts.list_pane.set_status_text("")
-        else:
-            self.view.viewer.clear("Loading MRC preview...")
-            self.view.export_image_button.setEnabled(False)
-            self.view.parts.list_pane.set_status_text("")
-        signals = self.mrc_signals
-        def receive(result: CachedPreview) -> None:
-            if result.image.isNull():
-                emit_if_open(signals.failed, request_id, path, clamped_index, result.slice_count, result.warnings)
-            else:
-                emit_if_open(signals.loaded, request_id, path, clamped_index, result.image,
-                             result.slice_count, result.warnings, result.estimated_bytes, result.source_max)
-        preview_scheduler().request((path, clamped_index, self.current_mrc_max_size),
-                                    client=signals, receive=receive)
+            if fallback is not None:
+                self.pending_fallback_request = (path, fallback)
+                self.fallback_debounce.start()
+            self.send(wanted)
+        self.view.parts.frame_scrubber.refresh()
 
     def show_delayed_mrc_fallback(self) -> None:
         pending = self.pending_fallback_request
         if pending is None:
             return
-        request_id, path, slice_index, fallback, logical_key = pending
-        if request_id != self.request_id or path != self.current_path or slice_index != self.view.slice_slider.value():
-            return
-        if self.displayed_path == path:
+        path, fallback = pending
+        if path != self.current_path or self.displayed_path == path:
             return
         self.request_raster(fallback, mode="delayed")
 
     def known_frame_count_for_path(self, path: Path | None) -> int:
-        value = self.view.parts.tab_selection.current_value
-        metadata = getattr(value, "mrc_metadata", None)
-        if metadata is not None and getattr(metadata, "path", None) == path and getattr(metadata, "nz", None):
-            return int(metadata.nz)
-        number_of_frames = getattr(value, "number_of_frames", None)
-        if isinstance(number_of_frames, int) and number_of_frames > 0:
-            return number_of_frames
-        sections = getattr(value, "sections", None)
-        if sections:
-            return len(sections)
-        return 0
+        return display_frame_count(self.view.parts.tab_selection.current_value, path)
 
     def initial_mrc_preview_size(self, path: Path | None) -> int:
-        if path is None or path.suffix.lower() != ".mrc":
+        if path is None or not is_mrc_stack_path(path):
             return MAX_PREVIEW_DIMENSION
         source_max = self.view.parts.canvas_controls.known_mrc_source_max_for_path(path)
         if source_max > 0:
@@ -335,7 +444,7 @@ class PreviewLoader:
     def overlay_reference_size(self) -> tuple[int, int] | None:
         """Style both fallback and upgrades in the initial MRC preview's units."""
         path = self.current_path
-        if path is None or path.suffix.lower() != ".mrc":
+        if path is None or not is_mrc_stack_path(path):
             return None
         size = source_image_size_for_item(self.view.parts.tab_selection.current_value, path)
         if size is None:
@@ -343,50 +452,78 @@ class PreviewLoader:
         shrink = max(1, math.ceil(max(size) / FIRST_ZOOM_PREVIEW_DIMENSION))
         return max(1, size[0] // shrink), max(1, size[1] // shrink)
 
-    def mrc_loaded(
-        self,
-        request_id: int,
-        path: Path,
-        slice_index: int,
-        image: QImage,
-        slice_count: int,
-        warnings: list[str],
-        estimated_bytes: int,
-        source_max: int = 0,
-    ) -> None:
-        if request_id != self.request_id or path != self.current_path or slice_index != self.view.slice_slider.value():
-            LOGGER.debug("Ignored stale MRC preview path=%s slice=%s request=%s", path, slice_index, request_id)
+    def mrc_loaded(self, request: FrameRequest, preview: CachedPreview) -> None:
+        """The frame being decoded arrived. Pixels, readout and Context advance together."""
+
+        wanted = self.wanted
+        if wanted is None or request != self.in_flight:
+            LOGGER.debug("Ignored stale MRC preview path=%s slice=%s request=%s",
+                         request.path, request.index, request.request_id)
             return
-        self.loading_frame = False
-        self.native_size = source_max
-        self.fallback_debounce.stop()
-        self.pending_fallback_request = None
+        self.set_in_flight(None)
+        if self.is_on_the_way(request, wanted):
+            self.show_frame(request, preview)
+        self.follow_wanted(request)
+        if self.wanted is not None and self.wanted.key == request.key:
+            self.prefetch_neighbors(request.path, request.index, preview.slice_count)
+            self.prefetch_current_high_detail(request.path, request.index)
+        self.view.parts.frame_scrubber.refresh()
+
+    def show_frame(self, request: FrameRequest, preview: CachedPreview) -> None:
+        self.native_size = preview.source_max
+        self.stop_grace()
+        # Set before the pixels: the zoom they keep may ask for more detail at once.
+        self.frame_shown = True
+        self.displayed_path = request.path
+        self.displayed_slice_index = request.index
+        self.displayed_max_size = request.max_size
         self.view.viewer.set_image(
-            image,
-            logical_image_key=self.logical_image_key(path, slice_index),
-            pyramid_level=self.current_mrc_max_size,
+            preview.image,
+            logical_image_key=self.logical_image_key(request.path, request.index),
+            pyramid_level=request.max_size,
             overlay_reference_size=self.overlay_reference_size(),
         )
         self.view.parts.list_pane.clear_empty_state_override()
         self.view.parts.tab_selection.refresh_marker_selection()
-        self.displayed_path = path
-        self.displayed_slice_index = slice_index
         self.view.parts.canvas_controls.update_image_badge()
         self.view.parts.canvas_controls.update_scale_bar()
-        self.view.parts.frame_scrubber.set_slice_state(slice_count, slice_index, valid_stack=slice_count > 1)
-        self.view.parts.list_pane.set_status(path, slice_count, warnings, "MRC")
-        self.prefetch_neighbors(path, slice_index, slice_count)
-        self.prefetch_current_high_detail(path, slice_index)
-        LOGGER.debug("Displayed MRC preview path=%s slice=%s estimated_bytes=%s", path, slice_index, estimated_bytes)
+        self.view.parts.frame_scrubber.set_stack(preview.slice_count, readable=preview.slice_count > 1)
+        if self.wanted is not None:
+            # The stack may hold fewer frames than its metadata said, or more than were known.
+            self.wanted = replace(self.wanted, index=max(0, min(self.wanted.index, preview.slice_count - 1)))
+            self.view.parts.frame_scrubber.set_wanted(self.wanted.index)
+        self.view.parts.list_pane.set_status(request.path, preview.slice_count, preview.warnings, "MRC")
+        LOGGER.debug("Displayed MRC preview path=%s slice=%s estimated_bytes=%s",
+                     request.path, request.index, preview.estimated_bytes)
 
-    def mrc_failed(self, request_id: int, path: Path, slice_index: int, slice_count: int, warnings: list[str]) -> None:
-        if request_id != self.request_id or path != self.current_path or slice_index != self.view.slice_slider.value():
+    def follow_wanted(self, finished: FrameRequest) -> None:
+        """``finished`` is done with: decode the wanted frame, if it is another that nothing decodes yet."""
+
+        wanted = self.wanted
+        if wanted is not None and wanted.key != finished.key and self.in_flight is None and not self.install_cached(wanted):
+            self.send(wanted)
+
+    def offer_other_frames(self) -> None:
+        """The wanted frame cannot be shown. The slider stays in a stack that has shown a frame."""
+
+        if not self.frame_shown:
+            self.view.parts.frame_scrubber.set_stack(self.view.slice_slider.maximum() + 1, readable=False)
+
+    def mrc_failed(self, request: FrameRequest, preview: CachedPreview) -> None:
+        wanted = self.wanted
+        if wanted is None or request != self.in_flight:
             return
-        self.loading_frame = False
-        self.fallback_debounce.stop()
-        self.pending_fallback_request = None
+        self.set_in_flight(None)
+        if request.key != wanted.key:
+            # A frame on the way: nothing changes on screen.
+            self.follow_wanted(request)
+            self.view.parts.frame_scrubber.refresh()
+            return
+        path, slice_count, warnings = request.path, preview.slice_count, preview.warnings
+        self.stop_grace()
         if self.current_fallback is not None:
             self.request_raster(self.current_fallback, mode="failed", warnings=warnings)
+            self.view.parts.frame_scrubber.refresh()
             return
         self.view.viewer.clear("Preview unavailable")
         self.displayed_path = None
@@ -394,10 +531,11 @@ class PreviewLoader:
         self.view.export_image_button.setEnabled(False)
         self.view.parts.canvas_controls.set_image_badge_wanted(False)
         self.view.scale_bar.setVisible(False)
-        self.view.parts.frame_scrubber.set_slice_state(slice_count, slice_index, valid_stack=False)
+        self.offer_other_frames()
+        self.view.parts.frame_scrubber.refresh()
         self.view.parts.list_pane.set_status_text(
             self.view.parts.list_pane.compact_path_status("MRC unavailable", path, slice_count=slice_count, warnings=warnings),
-            tooltip=self.view.parts.list_pane.path_status_tooltip("MRC unavailable", path, slice_count=slice_count, warnings=warnings),
+            tooltip=self.view.parts.list_pane.path_status_tooltip("MRC unavailable", path, warnings=warnings),
             tone="bad",
         )
         self.view.parts.list_pane.set_empty_state_override(missing_preview_state(

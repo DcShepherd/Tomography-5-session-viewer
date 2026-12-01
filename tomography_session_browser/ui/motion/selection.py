@@ -1,13 +1,13 @@
 """A display-only selection background for single-selection tree delegates."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QMarginsF, QModelIndex, QObject, QPersistentModelIndex, QRectF, Qt
+from PySide6.QtCore import QEvent, QModelIndex, QObject, QPersistentModelIndex, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QAbstractItemView, QTreeView
 import shiboken6
 
-from tomography_session_browser.presentation.design_tokens import RADIUS_CONTROL
-from tomography_session_browser.ui.list_decorations import paint_selection_marker
+from tomography_session_browser.ui.list_decorations import paint_row_card
+from tomography_session_browser.ui.motion.colors import blend
 from tomography_session_browser.ui.motion.preferences import motion_enabled
 from tomography_session_browser.ui.motion.tokens import DURATION_MICRO_MS, INTERRUPTING_INPUT
 from tomography_session_browser.ui.motion.tween import Tween
@@ -15,24 +15,26 @@ from tomography_session_browser.ui.theme import current_palette
 
 
 class SelectionGlide(QObject):
-    """Move only the fill/marker; Qt publishes selection and activation at once.
+    """Move only the selected card; Qt publishes selection and activation at once.
 
-    Delegates paint the same moving rectangle, clipped to each row, before its
-    text. No row pictures, model roles or hit regions move. Geometry changes cut
-    to the live selection; the current model index is never inferred from pixels.
+    Delegates paint the same moving card (``paint_row_card``, the rows' own
+    geometry), clipped to each row, before its text. There is no bar (D9
+    V3.4). No row pictures, model roles or hit regions move. Geometry changes
+    cut to the live selection; the current model index is never inferred from
+    pixels. Used by the viewer lists and the Tomograms list.
     """
 
-    def __init__(self, view: QTreeView, *,
-                 fill_margins: QMarginsF = QMarginsF(2, 2, 2, 2),
-                 marker_margins: QMarginsF = QMarginsF(2, 1, 0, 1)) -> None:
+    def __init__(self, view: QTreeView) -> None:
         if view.selectionMode() != QAbstractItemView.SelectionMode.SingleSelection:
             raise ValueError("Selection glide requires a single-selection tree")
         super().__init__(view)
         self._view, self._viewport = view, view.viewport()
-        self._fill_margins, self._marker_margins = fill_margins, marker_margins
         self._index = self._selected()
         self._start = self._target = self._rect = QRectF()
         self._auto_repeat = False
+        #: The view's hover animator (``ItemHoverAnimator``): the selected card
+        #: takes ``selection_hover`` by its row's hover progress (polish batch 4).
+        self.hover = None
         self.tween = Tween(DURATION_MICRO_MS, on_update=self._moved, widget=view)
         view.destroyed.connect(self.tween.stop)
         setattr(view, "_tomo_selection_glide", self)  # retain the Python event filter
@@ -100,14 +102,11 @@ class SelectionGlide(QObject):
         clip = QRectF(0, row_rect.top(), self._viewport.width(), row_rect.height())
         if not rect.isValid() or not rect.intersects(clip):
             return
-        palette = current_palette()
         painter.save()
         painter.setClipRect(clip, Qt.ClipOperation.IntersectClip)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(palette.selection))
-        painter.drawRoundedRect(rect.marginsRemoved(self._fill_margins), RADIUS_CONTROL, RADIUS_CONTROL)
-        paint_selection_marker(painter, rect.marginsRemoved(self._marker_margins).toRect(), palette)
+        palette = current_palette()
+        progress = self.hover.progress(QModelIndex(index)) if self.hover is not None and index.isValid() else 0.0
+        paint_row_card(painter, rect, blend(QColor(palette.selection), QColor(palette.selection_hover), progress))
         painter.restore()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API

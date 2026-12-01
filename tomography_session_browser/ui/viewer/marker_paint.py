@@ -1,17 +1,16 @@
 """Marker paint for the image viewer."""
 from __future__ import annotations
 from collections.abc import Hashable
-from typing import Any
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QColor, QFont, QPainterPath
 from tomography_session_browser.domain.markers import ImageMarker, MarkerType
 from tomography_session_browser.domain.status import AtlasMarkerStatus
 from tomography_session_browser.services.atlas_marker_style import IMAGE_STATUS_COLOURS
 from tomography_session_browser.ui.theme import current_palette
-from tomography_session_browser.presentation.atlas_colouring import FIRST_CATEGORIES, StatusKey, TomogramPresence, ValueBin
+from tomography_session_browser.presentation.atlas_colouring import FIRST_CATEGORIES, AtlasColouring, StatusKey, TomogramPresence, ValueBin
 from tomography_session_browser.presentation.design_tokens import CANVAS_CHROME
 from tomography_session_browser.presentation.marker_palette import NO_VALUE, PRESENCE_NONE_LINKED, PRESENCE_PLACED, MarkerStyle, marker_style, ramp_colour
-from tomography_session_browser.services.atlas_lod import glyph_colour_status
+from tomography_session_browser.services.atlas_lod import atlas_glyph_key, glyph_colour_status
 
 
 def marker_outline(marker: ImageMarker) -> MarkerStyle:
@@ -77,29 +76,6 @@ def batch_label_scene_origin(
     )
 
 
-def metadata_box(value: Any) -> tuple[float, float, float, float] | None:
-    if not (
-        isinstance(value, tuple | list)
-        and len(value) == 4
-        and all(isinstance(part, int | float) for part in value)
-    ):
-        return None
-    x, y, width, height = value
-    if width <= 0 or height <= 0:
-        return None
-    return float(x), float(y), float(width), float(height)
-
-
-def metadata_point(value: Any) -> tuple[float, float] | None:
-    if not (
-        isinstance(value, tuple | list)
-        and len(value) == 2
-        and all(isinstance(part, int | float) for part in value)
-    ):
-        return None
-    return float(value[0]), float(value[1])
-
-
 def batch_label_color(visible_marker_types: set[str]) -> QColor:
     theme = current_palette()
     if MarkerType.EXPOSURE_AREA in visible_marker_types:
@@ -136,6 +112,22 @@ def key_colour(key: Hashable) -> QColor:
     if isinstance(key, TomogramPresence):
         return QColor(PRESENCE_PLACED if key.presence in FIRST_CATEGORIES else PRESENCE_NONE_LINKED)
     return QColor(NO_VALUE)
+
+
+def glyph_colour_key(marker: ImageMarker, colouring: AtlasColouring | None) -> Hashable:
+    """The key an Atlas batch glyph is coloured by (``key_colour``), for the glyph and its goo alike.
+
+    Without a colouring: a leaf takes the glyph rule's status (a failed tilt
+    series with no batch link keeps its failed colour; an unresolved link is
+    grey), a cluster its status. With one: a leaf takes its key, a cluster the
+    neutral fill (its ring alone carries the values).
+    """
+
+    if marker.marker_type == MarkerType.BATCH_CLUSTER:
+        return CLUSTER_NEUTRAL if colouring is not None else (marker.status or "queued").lower()
+    if colouring is not None:
+        return colouring.key_for(marker)
+    return glyph_colour_status(atlas_glyph_key(marker))
 
 
 def marker_scene_extent(marker: ImageMarker) -> tuple[float, float]:

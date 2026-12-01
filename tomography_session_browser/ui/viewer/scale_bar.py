@@ -4,6 +4,7 @@ import math
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
+from tomography_session_browser.domain.display_names import NOT_RECORDED
 from tomography_session_browser.domain.units import ANGSTROM, MICROMETRE, NANOMETRE
 from tomography_session_browser.services.atlas_marker_style import MARKER_INK
 from tomography_session_browser.presentation.design_tokens import CANVAS_CHROME, MONO_FONT_NAME
@@ -24,7 +25,7 @@ def nice_scale_length_meters(target_meters: float) -> float | None:
 
 
 def format_pixel_size_label(value_meters: float | None) -> str:
-    return format_scale_length_label(value_meters) if value_meters is not None else "unknown"
+    return format_scale_length_label(value_meters) if value_meters is not None else NOT_RECORDED
 
 
 def format_scale_length_label(value_meters: float) -> str:
@@ -57,7 +58,7 @@ class ScaleBarWidget(QWidget):
         self.setFixedSize(round(MAX_SCALE_BAR_SCREEN_PX + 8), 34)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setToolTip(
-            "Scale bar with a snapped physical-distance label."
+            "Scale bar with a snapped physical-distance label"
         )
 
     def set_scale(self, length_px: float, label: str) -> None:

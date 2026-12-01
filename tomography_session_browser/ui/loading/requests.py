@@ -6,7 +6,7 @@ from threading import Event
 from typing import TYPE_CHECKING
 
 from tomography_session_browser.diagnostics.profiling import LoadingProfiler
-from tomography_session_browser.domain.folder_type import ReadAs
+from tomography_session_browser.domain.folder_type import ReadAs, WarpDenoised
 from tomography_session_browser.domain.models import Session
 from tomography_session_browser.domain.tomograms import ProcessingSource
 from tomography_session_browser.presentation.workspace import Scope, Workspace
@@ -23,6 +23,8 @@ class LoadJob:
     previous: Session | ProcessingSource | None = None
     #: The kept selections when the attempt started (``read_as_selections``): the worker reads no settings.
     selections: Mapping[str, ReadAs] = field(default_factory=dict, compare=False)
+    #: The kept denoised folders by Warp project (``denoised_selections``), as for ``selections``.
+    denoised: Mapping[str, WarpDenoised] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

@@ -320,23 +320,23 @@ def _classify(actual: int, expected: int | None) -> tuple[ValidationStatus, str]
     """Return ``(status, human_reason)`` from the actual / expected counts."""
 
     if actual == 0:
-        return ValidationStatus.FAILED, "no tilt images on disk"
+        return ValidationStatus.FAILED, "no frames on disk"
     if actual < HARD_FAILURE_THRESHOLD:
         if expected is not None:
             return (
                 ValidationStatus.FAILED,
-                f"only {actual} tilt image{'s' if actual != 1 else ''} present "
+                f"only {actual} frame{'s' if actual != 1 else ''} present "
                 f"(< {HARD_FAILURE_THRESHOLD}); expected {expected}",
             )
         return (
             ValidationStatus.FAILED,
-            f"only {actual} tilt image{'s' if actual != 1 else ''} present "
+            f"only {actual} frame{'s' if actual != 1 else ''} present "
             f"(< {HARD_FAILURE_THRESHOLD})",
         )
     if expected is None:
         return (
             ValidationStatus.UNKNOWN,
-            f"{actual} tilt images present; no expected count available",
+            f"{actual} frames present; no expected count available",
         )
     if actual >= expected:
         return ValidationStatus.COMPLETE, f"{actual} of {expected} expected images present"

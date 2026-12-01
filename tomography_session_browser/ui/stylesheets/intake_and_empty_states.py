@@ -27,7 +27,7 @@ QLabel#dropHintDetail {{
 QLabel#dropHintShortcut {{
     color: {text_muted};
     border: 1px solid {border};
-    border-radius: {radius_control}px;
+    border-radius: {radius_badge}px;
     padding: 1px 6px;
     font-size: {type_caption}pt;
 }}
@@ -80,7 +80,7 @@ QLabel#loadSessionsFooterNote {{
 QFrame#loadSessionsDropWell {{
     background: {panel};
     border: none;
-    border-radius: {radius_card}px;
+    border-radius: {radius_panel}px;
     min-height: 112px;
 }}
 
@@ -136,7 +136,7 @@ QFrame#queuedFolderRow[last="true"] {{
 QLabel#queuedFolderBadge {{
     background: {surface_hi};
     border: 1px solid {border_strong};
-    border-radius: {radius_control}px;
+    border-radius: {radius_badge}px;
     color: {text};
     font-size: {type_caption}pt;
     font-weight: 700;
@@ -230,11 +230,6 @@ QPushButton#folderTypeChoice:pressed {{
     border-color: {accent};
 }}
 
-QPushButton#folderTypeChoice:focus,
-QPushButton#folderTypeSkip:focus {{
-    border-color: {link_text};
-}}
-
 QFrame#loadSessionsFooter {{
     background: {panel};
     border: none;
@@ -248,7 +243,7 @@ QWidget#emptyStatePanel {{
 QFrame#emptyStateCard {{
     background: {panel};
     border: 1px solid {border};
-    border-radius: {radius_card}px;
+    border-radius: {radius_panel}px;
 }}
 QLabel#emptyStateAside {{
     color: {text_muted};
@@ -287,10 +282,6 @@ QToolButton#emptyStateCopy {{
 
 QToolButton#emptyStateCopy:hover {{
     border-color: {canvas_text_muted};
-}}
-
-QToolButton#emptyStateCopy:focus {{
-    border-color: {accent};
 }}
 
 """

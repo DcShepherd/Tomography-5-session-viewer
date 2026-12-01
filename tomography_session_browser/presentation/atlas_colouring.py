@@ -29,14 +29,18 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
 
+from tomography_session_browser.domain.display_names import names_text
 from tomography_session_browser.domain.identity import entity_key_text
-from tomography_session_browser.domain.markers import ImageMarker
+from tomography_session_browser.domain.markers import AtlasLodRole, ImageMarker
 from tomography_session_browser.domain.recorded_metrics import RecordedMetric
+from tomography_session_browser.domain.status import AtlasMarkerStatus
 from tomography_session_browser.domain.tomograms import ProcessingSource, Tomogram
 from tomography_session_browser.presentation.dashboard.index_chart import ChartBin, distribution
+from tomography_session_browser.presentation.marker_palette import COLOUR_RAMP, PRESENCE_NONE_LINKED, PRESENCE_PLACED
 from tomography_session_browser.presentation.recorded_metrics import Ambiguous, display_value, single_metric, value_text
 from tomography_session_browser.presentation.tomogram_placement import ExclusionKind, TomogramPlacement
 from tomography_session_browser.services.atlas_lod import UNLINKED_FAILED_KEY, UNRESOLVED_LINK_KEY, atlas_glyph_key
+from tomography_session_browser.services.atlas_marker_style import IMAGE_STATUS_COLOURS, MARKER_INK
 from tomography_session_browser.services.markers.builders import AtlasMarkerSet
 from tomography_session_browser.services.tomogram_links import TomogramLink
 
@@ -131,6 +135,38 @@ def mode_name(mode: ColourMode) -> str:
 
 def mode_short_name(mode: ColourMode) -> str:
     return (mode.short or mode.name) if isinstance(mode, Metric) else mode_name(mode)
+
+
+@dataclass(frozen=True, slots=True)
+class ModeSwatch:
+    """The colour disc on the Positions card's Colour by button: the mode's key in small.
+
+    ``stops`` are ``(fraction of the turn, colour)``, clockwise from 12 o'clock.
+    With ``blend``, the colour sweeps through the stops (the value ramp); without
+    it, each stop starts a flat sector (status quarters, presence halves).
+    ``ring`` is the ink ring the glyphs also have.
+    """
+
+    stops: tuple[tuple[float, str], ...]
+    blend: bool
+    ring: str = MARKER_INK
+
+
+#: Status: the four glyph colours, in the card's row order.
+_STATUS_SWATCH = ModeSwatch(tuple((index / 4, IMAGE_STATUS_COLOURS[status]) for index, status in enumerate(
+    (AtlasMarkerStatus.COLLECTED, AtlasMarkerStatus.PARTIAL, AtlasMarkerStatus.QUEUED, AtlasMarkerStatus.FAILED))),
+    blend=False)
+_RAMP_SWATCH = ModeSwatch(COLOUR_RAMP, blend=True)
+#: Tomogram and Tags: the first category, then the second (``FIRST_CATEGORIES``).
+_PRESENCE_SWATCH = ModeSwatch(((0.0, PRESENCE_PLACED), (0.5, PRESENCE_NONE_LINKED)), blend=False)
+
+
+def mode_swatch(mode: ColourMode) -> ModeSwatch:
+    """The disc for ``mode``: from the same colours as its glyphs and its key."""
+
+    if isinstance(mode, Metric):
+        return _RAMP_SWATCH
+    return _STATUS_SWATCH if mode == STATUS else _PRESENCE_SWATCH
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,7 +300,7 @@ def _metric_value(finding: Finding, definition: str, sources: ColouringSources) 
 
 
 def _counted(marker_set: AtlasMarkerSet) -> list[ImageMarker]:
-    return [marker for marker in marker_set.markers if marker.metadata.get("atlas_lod_role") == "batch_position"]
+    return [marker for marker in marker_set.markers if marker.metadata.get("atlas_lod_role") == AtlasLodRole.BATCH_POSITION]
 
 
 def _status_only(marker: ImageMarker) -> str | None:
@@ -418,8 +454,7 @@ def _tag_reading(finding: Finding, tags_of: TagsOf | None) -> tuple[ColourKey, s
     if not tagged:
         missing = [row.name for row, state in states if state is None]
         if missing:
-            named = ", ".join(missing[:3]) + (f" and {len(missing) - 3} more" if len(missing) > 3 else "")
-            return NO_VALUE, f"Not in an open tag project: {named}."
+            return NO_VALUE, f"Not in an open tag project: {names_text(missing)}."
         return TomogramPresence(Presence.NOT_TAGGED), f"Tagged tomograms: 0 of {total}"
     counts: dict[str, int | None] = {}
     for state in tagged:

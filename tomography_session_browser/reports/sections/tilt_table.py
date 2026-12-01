@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Sequence
 from reportlab.platypus import Paragraph, Spacer, Table
 from tomography_session_browser.services.tilt_series_validation import tilt_range_evidence, validation_for
+from tomography_session_browser.domain.display_names import EMPTY_CELL
 from tomography_session_browser.domain.models import TiltSeries
 from tomography_session_browser.domain.status import ValidationStatus
 from tomography_session_browser.presentation.formatting import two_decimals
@@ -100,9 +101,9 @@ def compute_tilt_table_widths(rows: Sequence[TiltRow]) -> list[float]:
 
 
 def readout(text: str) -> Paragraph:
-    """A centred monospace table value; an absence ("n/a") is drawn muted."""
+    """A centred monospace table value; an absence ("–") is drawn muted."""
 
-    if text == "n/a":
+    if text == EMPTY_CELL:
         return Paragraph(text, styles.MUTED_MONO_CENTRE_STYLE)
     return Paragraph(graphics.html_escape(text), styles.MONO_CENTRE_STYLE)
 
@@ -129,20 +130,20 @@ def tilt_row(tilt: TiltSeries, ctx: SessionContext) -> TiltRow:
     status = validation.status if validation else ValidationStatus.UNKNOWN
 
     # Degrees are in the column heading.
-    tilt_range_text = "n/a"
+    tilt_range_text = EMPTY_CELL
     low, high, _step = tilt_range_evidence(validation)[1] if validation else (None, None, None)
     if low is not None and high is not None:
         tilt_range_text = f"{two_decimals(low)} to {two_decimals(high)}"
     elif tilt.tilt_range is not None:
         tilt_range_text = f"{two_decimals(tilt.tilt_range[0])} to {two_decimals(tilt.tilt_range[1])}"
 
-    original_pixel = two_decimals(tilt.original_pixel_size) if tilt.original_pixel_size is not None else "n/a"
+    original_pixel = two_decimals(tilt.original_pixel_size) if tilt.original_pixel_size is not None else EMPTY_CELL
     mrc_pixel = mrc_pixel_size_angstrom(tilt.mrc_metadata, [])
     pixel = two_decimals(mrc_pixel) if mrc_pixel is not None else (
-        f"{two_decimals(tilt.pixel_size)}*" if tilt.pixel_size is not None else "n/a"
+        f"{two_decimals(tilt.pixel_size)}*" if tilt.pixel_size is not None else EMPTY_CELL
     )
     # The unit is in the column heading: the same formatter, without it.
-    target_def = format_target_defocus_values([tilt.target_defocus], unit="").strip()
+    target_def = format_target_defocus_values([tilt.target_defocus], unit="", missing=EMPTY_CELL).strip()
     shown = "?" if actual is None else actual
     images = f"{shown} / {expected}" if expected is not None else f"{shown} / —"
     return TiltRow(

@@ -15,10 +15,15 @@ from PySide6.QtCore import QStandardPaths
 
 from tomography_session_browser.presentation.design_tokens import (
     CANVAS_CHROME,
+    CONTROL_HEIGHT,
     DASHBOARD_TONE_COLOURS,
+    FIELD_HEIGHT,
     MONO_FONT_FAMILY,
+    RADIUS_BADGE,
     RADIUS_CARD,
     RADIUS_CONTROL,
+    RADIUS_FIELD,
+    RADIUS_PANEL,
     RADIUS_POPOVER,
     SANS_FONT_FAMILY,
     STATUS_TONE_COLOURS,
@@ -82,9 +87,12 @@ def _viewer_status_rules(palette: ThemePalette) -> str:
 
     warn = readable_tone(palette.chart_amber, palette.background, palette.text_strong)
     bad = readable_tone(palette.chart_red, palette.background, palette.text_strong)
+    band_warn = readable_tone(CANVAS_CHROME.chart_amber, CANVAS_CHROME.background, CANVAS_CHROME.text_strong)
     return (
         f'QLabel#viewerStatus[tone="warn"] {{ color: {warn}; }}\n'
         f'QLabel#viewerStatus[tone="bad"] {{ color: {bad}; font-weight: 600; }}\n'
+        # A tilt series says it in its band, on canvas chrome in both themes.
+        f'QWidget#viewerFrameBand QLabel#viewerStatus, QLabel#frameLabel[tone="warn"] {{ color: {band_warn}; }}\n'
     )
 
 
@@ -133,8 +141,15 @@ def build_stylesheet(palette: ThemePalette) -> str:
         canvas_check_icon=_indicator_path(CANVAS_CHROME, "check"),
         canvas_dash_icon=_indicator_path(CANVAS_CHROME, "dash"),
         radio_dot_icon=_indicator_path(palette, "shape-dot", palette.accent),
+        canvas_radio_dot_icon=_indicator_path(CANVAS_CHROME, "shape-dot", CANVAS_CHROME.accent),
+        # QSS min-height is the content box: the 1 px border adds 2 px (polish batch 6).
+        control_inner=CONTROL_HEIGHT - 2,
+        field_inner=FIELD_HEIGHT - 2,
+        radius_badge=RADIUS_BADGE,
         radius_control=RADIUS_CONTROL,
+        radius_field=RADIUS_FIELD,
         radius_card=RADIUS_CARD,
+        radius_panel=RADIUS_PANEL,
         radius_popover=RADIUS_POPOVER,
         type_caption=TYPE_CAPTION,
         type_body=TYPE_BODY,

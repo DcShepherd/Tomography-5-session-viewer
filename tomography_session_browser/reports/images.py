@@ -32,7 +32,7 @@ def resolve_overlay_geometry(
 ) -> tuple[tuple[int, int], list[ImageMarker]]:
     """Compute ``(native_size, projected_markers)`` for an overlay panel.
 
-    Mirrors what ``MarkerLayer.project_marker`` does at render time:
+    Uses the projection ``MarkerLayer.project_marker`` uses on screen:
     use the embedded image's actual pixel dimensions as the canvas and
     project every marker from its ``metadata['image_size']`` space
     into that canvas. Markers and image therefore share one

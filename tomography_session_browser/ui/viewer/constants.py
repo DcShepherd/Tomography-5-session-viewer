@@ -38,6 +38,15 @@ VIEWER_ENTRY_ROLE = VIEWER_OBJECT_ROLE + 7
 LIST_GROUP_SHOWN_ROLE = VIEWER_OBJECT_ROLE + 8
 
 
+#: A few muted words at the end of a row that has no status ("No angles").
+LIST_NOTE_ROLE = VIEWER_OBJECT_ROLE + 9
+
+
+#: Help's meaning of the row's status (``row_status_meaning``), read by type;
+#: the one-row selector's status pill shows it in its tooltip.
+LIST_STATUS_MEANING_ROLE = VIEWER_OBJECT_ROLE + 10
+
+
 
 
 MAX_PREVIEW_DIMENSION = 2048
@@ -185,9 +194,6 @@ FLOATING_CONTROL_SIZE_PX = 32
 QWIDGETSIZE_MAX = (1 << 24) - 1
 
 
-VIEWER_LIST_MIN_WIDTH_PX = 268
-
-
 VIEWER_LIST_FLOOR_PX = 200
 
 
@@ -302,6 +308,20 @@ ATLAS_LOD_DEFAULTS = {
 }
 
 
+#: The full batch name beside each batch-position ring on Search maps,
+#: Overviews and Search tiles (``batch_ring``). Display only: it is no marker
+#: type, so it filters no marker; it only adds the tag to a ring.
+NAME_TAGS = "batch_position_name_tags"
+
+
+#: Overlays rows that start off: Standard leaves their keys out.
+OVERLAY_DEFAULT_OFF = frozenset({NAME_TAGS})
+
+
+#: Keys that only a ring tab draws: the Atlas draws glyphs, so its panel has no row for them.
+RING_ONLY_KEYS = frozenset({NAME_TAGS})
+
+
 #: The Overlays panel, row by row. A row names the marker types or Atlas LOD
 #: keys its box sets; the panel is built from this and nothing else lists them.
 OVERLAY_SECTIONS = (
@@ -323,7 +343,8 @@ OVERLAY_SECTIONS = (
         (
             OverlayControl("Position numbers", (ATLAS_LOD_LABELS,), tooltip="Shown when you zoom in", swatch="position_numbers"),
             OverlayControl("Cluster nearby positions", (ATLAS_LOD_CLUSTER,), tooltip="Merged when you zoom out", swatch="cluster"),
-            OverlayControl("Names", (MarkerType.BATCH_LABEL,), tooltip="Batch and exposure names", swatch="names"),
+            OverlayControl("Numbers", (MarkerType.BATCH_LABEL,), tooltip="Batch and exposure numbers", swatch="numbers"),
+            OverlayControl("Name tags", (NAME_TAGS,), tooltip="Full batch name beside each position", swatch="name_tags"),
         ),
     ),
 )

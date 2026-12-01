@@ -391,7 +391,7 @@ class TimelinePainter:
                 "Mode: Density strip\n"
                 "Entity: Tilt series\n"
                 f"Bin size: {bin_label}\n"
-                "Switch to Lanes for grouped detail."
+                "Switch to Lanes for grouped detail"
             ),
         )
         max_count = max((entry["count"] for entry in bins), default=1)
@@ -578,9 +578,9 @@ class TimelinePainter:
             if highlighted_label:
                 pieces.append(f"Highlighted: {highlighted_label}")
             if count == 1 and entry["segments"]:
-                pieces.append(f"Click to inspect {entry['segments'][0].label}.")
+                pieces.append(f"Click to inspect {entry['segments'][0].label}")
             elif count > 1:
-                pieces.append("Click to choose one to inspect.")
+                pieces.append("Click to choose one to inspect")
             entry["tooltip"] = "\n".join(pieces)
         return bins
 

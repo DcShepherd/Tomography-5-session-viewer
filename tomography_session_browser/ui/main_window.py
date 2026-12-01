@@ -17,7 +17,9 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
+    QWidget,
 )
+from tomography_session_browser.ui.shell.context_placement import Placement
 from tomography_session_browser.ui.shell.chrome import (
     ChromeActions,
     ShellChrome,
@@ -106,8 +108,10 @@ from tomography_session_browser.ui.window_parts.navigation import (
     MarkerNavigation,
 )
 from tomography_session_browser.ui.window_parts.link_review import LinkReviewController
+from tomography_session_browser.ui.window_parts.project_stacks import ProjectStackActions
 
 from tomography_session_browser.ui.viewer.preview_scheduler import shutdown_preview_scheduler
+from tomography_session_browser.ui.shell.tab_order import move_focus
 LOGGER = logging.getLogger(__name__)
 
 class MainWindow(QMainWindow):
@@ -121,6 +125,7 @@ class MainWindow(QMainWindow):
         self.parts.scopes = ScopeQueries(self, self.state, self.ui, self.parts)
         self.parts.dashboard = DashboardInteraction(self, self.state, self.ui, self.parts)
         self.parts.project = ProjectActions(self, self.state, self.ui, self.parts)
+        self.parts.project_stacks = ProjectStackActions(self, self.state, self.ui, self.parts)
         self.parts.history = HistoryController(self, self.state, self.ui, self.parts)
         self.parts.context = ContextController(self, self.state, self.ui, self.parts)
         self.parts.viewers = ViewerCoordinator(self, self.state, self.ui, self.parts)
@@ -146,12 +151,14 @@ class MainWindow(QMainWindow):
             loading_active=lambda: self.parts.loading.loading_overlay_active(),
             ride_along=lambda: self.parts.shell.ride_along_with_panel(),
             counts_for_scope=lambda: self.parts.scopes.scope_tab_counts(),
-            list_column_rect=lambda: self.parts.viewers.list_column_rect(),
+            work=self.ui.work_area,
             has_sources=lambda: self.state.review.workspace.has_sources,
             processing_scope=lambda: isinstance(self.state.review.scope, ProjectTreeGroup) and self.state.review.scope.processing_source is not None,
+            viewer_tabs=lambda: self.ui.viewer_tabs,
+            current_key=lambda: TAB_LABELS[self.ui.tabs.currentIndex()] if 0 <= self.ui.tabs.currentIndex() < len(TAB_LABELS) else None,
         )
-        for review_tab in self.ui.review_tabs.values():
-            self.parts.chrome.list_column_watch.watch(review_tab.list_column())
+        # The drawer follows the one list column (D1).
+        self.parts.chrome.list_column_watch.watch(self.ui.work_area.column)
         self.parts.dashboard_host = DashboardHost(
             self.ui.session_dashboard, workspace=lambda: self.state.review.workspace,
             scope_value=lambda: self.parts.scopes.dashboard_scope_value(),
@@ -197,6 +204,8 @@ class MainWindow(QMainWindow):
         self._constructed = True
         self.parts.chrome.fit_docks()
         self.parts.shell.restore_from_settings()
+        # The restored tab's list slot; later tab changes go through on_tab_changed.
+        self.ui.work_area.switch_to(TAB_LABELS[self.ui.tabs.currentIndex()])
         self.state.connect_signals(self.parts)
         self.state.loading.load_progress.status.connect(self.load_status)
         self.state.loading.load_progress.stage.connect(self.load_stage)
@@ -278,6 +287,20 @@ class MainWindow(QMainWindow):
         self.parts.chrome.fit_docks()
         self.parts.chrome.update_context_drawer_mode()
         self.parts.chrome.update_responsive_chrome()
+        self.parts.chrome.context_placement.window_resized()
+
+
+    def focusNextPrevChild(self, next: bool) -> bool:  # noqa: N802, A002 - Qt signature
+        # Tab follows the screen, region by region (polish batch 10, J1).
+        if self._constructed and move_focus(self, self.tab_regions, next):
+            return True
+        return super().focusNextPrevChild(next)
+
+    def tab_regions(self) -> tuple[QWidget | None, ...]:
+        """The window's regions in screen order: project panel, tab bar, page, list column, side column."""
+
+        return (self.parts.project_panel.widget, self.ui.tabs.tabBar(), self.ui.tabs,
+                self.ui.work_area.column, self.ui.context_shell)
 
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt signature
@@ -342,7 +365,7 @@ class MainWindow(QMainWindow):
         self.state.review.settings.window_geometry = bytes(self.saveGeometry().toBase64()).decode("ascii")
         if not self.parts.chrome.project_drawer_mode:
             self.state.review.settings.project_panel_visible = self.ui.project_panel_action.isChecked()
-        if not self.parts.chrome.drawer_mode:
+        if self.parts.chrome.placement is not Placement.DRAWER:
             # In drawer mode the button says whether the drawer is open, which
             # is never saved; the docked preference already is.
             self.state.review.settings.context_panel_visible = self.ui.context_panel_action.isChecked()

@@ -2,22 +2,24 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTreeWidgetItem
 
-from tomography_session_browser.presentation.design_tokens import RADIUS_CONTROL, SPACE_S
+from tomography_session_browser.presentation.design_tokens import FOCUS_RING_WIDTH, RADIUS_BADGE, SPACE_S
 from tomography_session_browser.presentation.help_content import InteractionKind, LocalBinding
 from tomography_session_browser.presentation.project_tree import ProjectTreeGroup
 from tomography_session_browser.ui.icons import themed_icon
 from tomography_session_browser.ui.list_decorations import (
+    ROW_CARD_MARGIN,
+    is_current_row,
     is_project_badge,
     paint_project_badge,
     paint_selection_marker,
     project_badge_rect,
 )
-from tomography_session_browser.ui.motion import ItemHoverAnimator
-from tomography_session_browser.ui.motion.selection import SelectionGlide
+from tomography_session_browser.ui.motion import ItemHoverAnimator, blend
 from tomography_session_browser.ui.theme import current_palette
+from tomography_session_browser.ui.widgets.focus_ring import keyboard_focus_shown, ring_colour
 from tomography_session_browser.ui.widgets.smooth_tree import SmoothScrollTree
 
 #: The row's entity (a group, session, sample, entity group or acquisition item).
@@ -156,12 +158,39 @@ class ProjectTreeWidget(SmoothScrollTree):
             return
         super().keyPressEvent(event)
 
+    # -- the current row's focus ring (polish plan batch 1) -------------------
+    # The delegate paints the ring across the whole row and 2 px into the
+    # branch area, but Qt repaints only the current cell on a focus or current
+    # change. The tree no longer sets ``allColumnsShowFocus``: with it,
+    # ``drawRow`` drew the style's white-and-black focus frame over the row.
+    # These repaint the whole row instead.
+
+    def update_row(self, index) -> None:
+        if not index.isValid():
+            return
+        rect = self.visualRect(index.sibling(index.row(), 0))
+        if rect.isValid():
+            self.viewport().update(0, rect.top(), self.viewport().width(), rect.height())
+
+    def currentChanged(self, current, previous) -> None:  # noqa: N802 - Qt API
+        super().currentChanged(current, previous)
+        self.update_row(previous)
+        self.update_row(current)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().focusInEvent(event)
+        self.update_row(self.currentIndex())
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().focusOutEvent(event)
+        self.update_row(self.currentIndex())
+
     def drawBranches(self, painter, rect, index) -> None:  # noqa: N802 - Qt API
         # The Windows 11 style marks a selected row with its own pill, in the
         # system accent colour, in the branch area just before the branches
-        # are drawn. The delegate already marks the row with the palette's
-        # accent bar (plan C9), so the pill is painted out and the native
-        # expander drawn on the plain panel. Styling ``::branch`` instead
+        # are drawn. The delegate already marks the row with its fill (plan
+        # C9, N1), so the pill is painted out and the native expander drawn
+        # on the plain panel. Styling ``::branch`` instead
         # would hide the native arrow.
         painter.fillRect(rect, QColor(current_palette().panel))
         super().drawBranches(painter, rect, index)
@@ -171,7 +200,11 @@ class ProjectTreeDelegate(QStyledItemDelegate):
     """Paint the project tree's row fills once per row, without focus trails.
 
     Hover, selection and the cross-view highlight are all painted here as one
-    full-row fill rather than by the style sheet. ``::item`` rules apply per
+    full-row fill rather than by the style sheet. A selected row is found by
+    its fill alone (N1); only a cross-view highlight adds the strong bar (H1).
+    The fill is ``ROW_CARD_MARGIN`` in from the row's top and bottom; while
+    the tree has keyboard focus (``focus_ring.keyboard_focus_shown``), the
+    current row's ring fills that margin (polish plan batches 1 and 3). ``::item`` rules apply per
     column, so the ``:hover`` rule (which also snapped on and off) and the
     ``:selected`` rule each drew a separate rounded cell for the name and the
     badge with a seam between them (plan C9), and the branch area took a third
@@ -180,7 +213,6 @@ class ProjectTreeDelegate(QStyledItemDelegate):
     """
 
     hover_animator: ItemHoverAnimator | None = None
-    selection_glide: SelectionGlide | None = None
 
     def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:  # noqa: N802 - Qt API
         super().initStyleOption(option, index)
@@ -202,8 +234,15 @@ class ProjectTreeDelegate(QStyledItemDelegate):
         highlighted = bool(index.sibling(index.row(), 0).data(HIGHLIGHT_ROLE))
         if index.column() == 0:
             palette = current_palette()
-            if selected and self.selection_glide is None:
-                self._paint_row_fill(painter, paint_option, QColor(palette.selection))
+            progress = (
+                self.hover_animator.progress(index)
+                if self.hover_animator is not None
+                else (1.0 if hovered else 0.0)
+            )
+            if selected:
+                # One step from the selection under the pointer (polish batch 4, F2).
+                fill = blend(QColor(palette.selection), QColor(palette.selection_hover), min(1.0, progress))
+                self._paint_row_fill(painter, paint_option, fill)
             elif highlighted and not selected:
                 fill = QColor(palette.accent)
                 fill.setAlpha(34)
@@ -213,27 +252,21 @@ class ProjectTreeDelegate(QStyledItemDelegate):
                 fill.setAlpha(22)
                 self._paint_row_fill(painter, paint_option, fill)
             elif not selected:
-                progress = (
-                    self.hover_animator.progress(index)
-                    if self.hover_animator is not None
-                    else (1.0 if hovered else 0.0)
-                )
                 if progress > 0.001:
                     fill = QColor(palette.surface_alt)
                     fill.setAlphaF(min(1.0, progress) * fill.alphaF())
                     self._paint_row_fill(painter, paint_option, fill)
-            if self.selection_glide is not None:
-                self.selection_glide.paint(painter, paint_option.rect)
         super().paint(painter, paint_option, index)
         badge = index.data(Qt.ItemDataRole.DisplayRole) if index.column() == 1 else None
         if isinstance(badge, str) and is_project_badge(badge):
             paint_project_badge(painter, self.badge_rect(paint_option), badge, current_palette())
-        # Column 0 only: the marker belongs to the row, and ``paint`` runs
-        # once per column.
-        if index.column() == 0 and (highlighted or (selected and self.selection_glide is None)):
-            paint_selection_marker(
-                painter, paint_option.rect, current_palette(), strong=highlighted
-            )
+        # Column 0 only: the bar and the ring belong to the row, and ``paint``
+        # runs once per column. The bar marks a cross-view highlight only
+        # (H1); a selected row has its fill alone (N1).
+        if index.column() == 0 and highlighted:
+            paint_selection_marker(painter, paint_option.rect, current_palette(), strong=True)
+        if index.column() == 0 and self._is_focused_current_row(option, index):
+            self._paint_focus_ring(painter, paint_option)
         if index.column() == 0 and index.data(MARK_ROLE):
             mark_option = QStyleOptionViewItem(paint_option)
             self.initStyleOption(mark_option, index)  # Where the style puts the (blank) icon.
@@ -281,16 +314,55 @@ class ProjectTreeDelegate(QStyledItemDelegate):
         return project_badge_rect(cell, right_inset=SPACE_S)
 
     @classmethod
-    def _paint_row_fill(cls, painter, option: QStyleOptionViewItem, fill: QColor) -> None:
-        """One rounded fill from the name to the badge, painted in column 0."""
+    def row_fill_rect(cls, option: QStyleOptionViewItem) -> QRectF:
+        """The row's fill: from the name to 3 px short of the viewport's edge,
+        ``ROW_CARD_MARGIN`` in from the row's top and bottom.
+
+        Rows touch, so the margin is where the current row's focus ring goes
+        without covering the next row.
+        """
 
         right = cls._row_fill_right(option)
         rect = QRectF(option.rect.left(), option.rect.top(), right - option.rect.left(), option.rect.height())
+        return rect.adjusted(0, ROW_CARD_MARGIN, 0, -ROW_CARD_MARGIN)
+
+    @classmethod
+    def _paint_row_fill(cls, painter, option: QStyleOptionViewItem, fill: QColor) -> None:
+        """One rounded fill from the name to the badge, painted in column 0."""
+
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(fill)
-        painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS_CONTROL, RADIUS_CONTROL)
+        painter.drawRoundedRect(cls.row_fill_rect(option), RADIUS_BADGE, RADIUS_BADGE)
+        painter.restore()
+
+    @staticmethod
+    def _is_focused_current_row(option: QStyleOptionViewItem, index) -> bool:
+        view = option.widget
+        return keyboard_focus_shown(view) and is_current_row(view, index)
+
+    @classmethod
+    def focus_ring_path(cls, option: QStyleOptionViewItem) -> QPainterPath:
+        """The ring: ``FOCUS_RING_WIDTH`` wide around the fill and concentric
+        with its corners, inside the row's top and bottom margin."""
+
+        inner = cls.row_fill_rect(option)
+        width = min(FOCUS_RING_WIDTH, ROW_CARD_MARGIN)
+        outer = inner.adjusted(-width, -width, width, width)
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.OddEvenFill)
+        path.addRoundedRect(outer, RADIUS_BADGE + width, RADIUS_BADGE + width)
+        path.addRoundedRect(inner, RADIUS_BADGE, RADIUS_BADGE)
+        return path
+
+    @classmethod
+    def _paint_focus_ring(cls, painter, option: QStyleOptionViewItem) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(ring_colour(option.widget) if option.widget is not None else QColor(current_palette().focus_ring))
+        painter.drawPath(cls.focus_ring_path(option))
         painter.restore()
 
 

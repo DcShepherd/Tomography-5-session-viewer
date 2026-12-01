@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from typing import Any, Final, Literal, TypedDict
 
 
 MarkerPoint = tuple[float, float]
@@ -24,6 +24,29 @@ class MarkerType:
     LINK_LINE = "link_line"
     GROUPED = "grouped"
     STAGE_CROSSHAIR = "stage_crosshair"
+
+
+#: The Atlas level-of-detail role of a marker (``MarkerMetadata.atlas_lod_role``).
+AtlasLodRoleName = Literal["batch_position", "unattributed", "search_map_footprint", "search_map_tile", "per_exposure"]
+
+
+class AtlasLodRole:
+    """The five Atlas roles, in the style of ``MarkerType``.
+
+    A role is not a marker type. ``BATCH_POSITION`` is the same string as
+    ``MarkerType.BATCH_POSITION`` but is not an alias of it. "unattributed"
+    is also a glyph key, a status and a colour key; those stay apart.
+    """
+
+    BATCH_POSITION: Final = "batch_position"
+    UNATTRIBUTED: Final = "unattributed"
+    SEARCH_MAP_FOOTPRINT: Final = "search_map_footprint"
+    SEARCH_MAP_TILE: Final = "search_map_tile"
+    PER_EXPOSURE: Final = "per_exposure"
+
+
+#: The roles of an Atlas batch glyph leaf (a cluster is ``MarkerType.BATCH_CLUSTER``).
+BATCH_GLYPH_ROLES: frozenset[str] = frozenset({AtlasLodRole.BATCH_POSITION, AtlasLodRole.UNATTRIBUTED})
 
 
 class MarkerMetadata(TypedDict, total=False):
@@ -108,7 +131,7 @@ class MarkerMetadata(TypedDict, total=False):
     label_source_type: str
     label_colour_role: str
     # The Atlas level-of-detail overlay.
-    atlas_lod_role: str
+    atlas_lod_role: AtlasLodRoleName
     status_counts: dict[str, int]
     planned_count: int
     acquired_count: int
@@ -148,3 +171,8 @@ class SelectionState:
     selected_object_id: str | None = None
     selected_marker_id: str | None = None
     source: str | None = None
+
+
+def is_batch_glyph(marker: ImageMarker) -> bool:
+    """A batch glyph on the Atlas: a cluster, or a leaf with a batch role."""
+    return marker.marker_type == MarkerType.BATCH_CLUSTER or marker.metadata.get("atlas_lod_role") in BATCH_GLYPH_ROLES

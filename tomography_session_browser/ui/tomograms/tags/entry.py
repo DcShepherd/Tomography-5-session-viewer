@@ -8,6 +8,7 @@ from tomography_session_browser.ui.widgets.elided_label import ElidedLabel
 from tomography_session_browser.ui.widgets.literal_text import literal_tooltip
 
 from tomography_session_browser.presentation.tomogram_tag_entry import TagDraft, TagSuggestion, suggestions, EntryStage, DraftValidity, count_error
+from tomography_session_browser.ui.widgets.field import style_field
 
 
 class TagEntry(QFrame):
@@ -29,9 +30,10 @@ class TagEntry(QFrame):
         row.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(row)
         self.field = QLineEdit(self)
-        self.field.setPlaceholderText("# Add a tag…")
+        self.field.setPlaceholderText("# Add a tag")
         self.field.setAccessibleName("Tag name or count")
         self.field.setMaxLength(130)
+        style_field(self.field)
         self.chip = ElidedLabel(parent=self, tooltip=False)
         self.chip.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.chip.setTextFormat(Qt.TextFormat.PlainText)
@@ -135,7 +137,7 @@ class TagEntry(QFrame):
         self.set_error("")
         self.draft = TagDraft()
         self.field.clear()
-        self.field.setPlaceholderText("# Add a tag…")
+        self.field.setPlaceholderText("# Add a tag")
         self.chip.hide()
         self.popup.hide()
         # A hidden list must never answer a later Enter or Tab.

@@ -43,6 +43,8 @@ class CaptureEntry:
 class HistoryContext:
     rows: tuple[TomogramRow, ...]
     protected_roots: tuple[Path, ...]
+    #: This launch: its own saved view is not offered for Resume. Empty offers any.
+    launch_id: str = ""
 
     @property
     def identities(self) -> frozenset[tuple[str, str]]:
@@ -176,7 +178,7 @@ def scope_history(repository: ReviewRepository, context: HistoryContext, *, extr
     # value. It counts until a record speaks for that file, and then the record wins.
     saved: dict[str, StatedPixelSize] = {}
     rows = {row.tomogram.id: row for row in context.rows}
-    candidate: tuple[tuple[int, str], TomogramViewState, str] | None = None
+    candidate: tuple[tuple[int, str], TomogramViewState, str, object] | None = None
     opened = set()
     for record in repository.iter_records("view", cancelled=cancelled):
         try:
@@ -190,7 +192,7 @@ def scope_history(repository: ReviewRepository, context: HistoryContext, *, extr
                 continue
             _, notice = restored_sort(record.data["state"].get("sort", "Name"))
             if candidate is None or record.order > candidate[0]:
-                candidate = record.order, state, notice
+                candidate = record.order, state, notice, record.data.get("launch")
             if state.volume_signature == (volume.fingerprint.size, volume.fingerprint.mtime_ns) and record.data.get("opened") is True:
                 opened.add(row.tomogram.id)
         except (TypeError, ValueError, KeyError, RecursionError):
@@ -210,6 +212,11 @@ def scope_history(repository: ReviewRepository, context: HistoryContext, *, extr
             continue
     updates = {key: True for key in opened}
     updates.update({key: value[1] for key, value in explicit.items()})
+    # The newest view is offered only when an earlier launch saved it (a record
+    # with no launch is one). Never an older record in its place: that could
+    # be another row's stale view.
+    if candidate is not None and context.launch_id and candidate[3] == context.launch_id:
+        candidate = None
     return ScopeHistory(candidate[1] if candidate else None, candidate[2] if candidate else "",
                         tuple(updates.items()), capture_page(repository, context, limit=200, extra=extra, cancelled=cancelled),
                         StoredPixelSizes({**saved, **stated.entries}, stated.rejected),

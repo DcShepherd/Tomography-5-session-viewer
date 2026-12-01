@@ -15,7 +15,7 @@ from collections import OrderedDict
 from datetime import datetime
 from typing import Any
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QFontMetricsF, QPainter
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QMenu, QSizePolicy, QToolTip, QWidget
 from tomography_session_browser.domain.display_names import count_phrase
 from tomography_session_browser.presentation.design_tokens import RADIUS_CONTROL
@@ -211,18 +211,6 @@ class TimelineStrip(QWidget):
             event.accept()
             return
         super().keyPressEvent(event)
-
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt signature
-        pos = event.position().toPoint()
-        clickable = any(rect.contains(pos) for rect, _payload in self.painter.state.density_rects) or any(
-            rect.contains(pos) for rect, _segment in self.painter.state.segment_rects
-        )
-        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor) if clickable else QCursor(Qt.CursorShape.ArrowCursor))
-        super().mouseMoveEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt signature
-        self.unsetCursor()
-        super().leaveEvent(event)
 
     def _activate_density_payload(self, payload: dict[str, Any], global_pos) -> bool:
         segments = list(payload.get("segments") or ())

@@ -54,7 +54,7 @@ class KeyboardTooltips(QObject):
         traversal = self.tab_intent if event.type() == QEvent.Type.FocusIn else False
         if event.type() == QEvent.Type.FocusIn:
             self.cancel_traversal()
-        belongs = self.tab.isAncestorOf(watched) or self.tab.image_settings.isAncestorOf(watched)
+        belongs = any(region.isAncestorOf(watched) for region in self.tab.key_regions())
         if belongs and self.current is not None and event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress) and event.key() == Qt.Key.Key_Escape and self.popup.isVisible():
             if event.type() == QEvent.Type.KeyPress:
                 self.popup.hide()

@@ -64,14 +64,10 @@ QFrame#atlasTile[linked="true"] {{
     border-color: {accent_line};
 }}
 
-QFrame#atlasTile:focus {{
-    border-color: {accent};
-}}
-
 QLabel#tileLink {{
     background: {canvas_surface};
     border: 1px solid {canvas_border};
-    border-radius: {radius_control}px;
+    border-radius: {radius_badge}px;
     color: {canvas_text};
     font-size: {type_caption}pt;
     padding: 1px 7px;
@@ -116,13 +112,24 @@ QSplitter::handle:hover {{
     background: {accent};
 }}
 
-QSplitter#viewerSplitter::handle:horizontal {{
-    width: 5px;
+/* Context folded to one line under Image settings: no handle, the line's own top rule (polish batch 8, A11). */
+QSplitter#sideColumn[folded="true"]::handle:vertical {{
+    height: 0px;
     border: 0;
-    background: {border};
+    background: transparent;
 }}
 
-QSplitter#viewerSplitter::handle:horizontal:hover {{
+/* The work area's tabs and its list column at a hairline, the full height
+   of the work area; the handle keeps a 7 px drag area (list column D1). */
+QSplitter#workArea::handle:horizontal {{
+    width: 1px;
+    border-left: 3px solid transparent;
+    border-right: 3px solid transparent;
+    background: {border};
+    background-clip: padding;
+}}
+
+QSplitter#workArea::handle:horizontal:hover {{
     background: {accent};
 }}
 
@@ -166,11 +173,6 @@ QSlider::handle:horizontal {{
     border-radius: 8px; /* pill */
 }}
 
-QSlider#frameScrubber::sub-page:horizontal {{
-    background: {border};
-    border-radius: 3px; /* pill */
-}}
-
 QStatusBar {{
     background: {panel};
     border-top: 1px solid {border};
@@ -189,14 +191,14 @@ QLabel#statusSegment,
 QLabel#viewerChipStatus {{
     background: {surface};
     border: 1px solid {border};
-    border-radius: {radius_control}px;
+    border-radius: {radius_badge}px;
     color: {text_muted};
     padding: 3px 8px;
     font-size: {type_caption}pt;
 }}
 
-/* The status pill, in the header and in the context panel alike; its tone
-   rules follow at the end of the sheet. */
+/* The status pill, in the context panel and the one-row selector alike; its
+   tone rules follow at the end of the sheet. */
 QLabel#viewerChipStatus {{
     background: {accent_soft};
     border-color: {accent_line};
@@ -209,23 +211,21 @@ QLabel#viewerChipStatus {{
 QLabel#viewerChip {{
     background: transparent;
     border: 0;
-    border-left: 1px solid transparent;
     color: {text_muted};
     padding: 3px 0 3px 0;
     font-family: {mono_font};
     font-size: {type_caption}pt;
 }}
 
-/* A thin rule between consecutive readouts. */
-QLabel#viewerChip[separated="true"] {{
-    border-left-color: {border_strong};
-    padding-left: 10px;
+/* A count ("2 tilt series") reads in the UI face; only a readout is mono
+   (D9 V3.3). The header sets ``face`` from the fact's typed ``FactFace``. */
+QLabel#viewerChip[face="count"] {{
+    font-family: {sans_font};
 }}
 
 /* Count badge: a number that qualifies a heading or a row. */
 QLabel#panelCount,
-QLabel#warningCount,
-QLabel#viewerChipMore {{
+QLabel#warningCount {{
     background: transparent;
     border: 1px solid {border};
     border-radius: 9px; /* pill */
@@ -277,10 +277,6 @@ QFrame#routeLink[live="true"]:hover {{
     background: {surface_hi};
 }}
 
-QFrame#routeLink:focus {{
-    border-color: {link_text};
-}}
-
 /* The Tomograms aside meets the card's edges; its border is the divider. */
 QFrame#routeLink[aside="true"] {{
     border-radius: 0;
@@ -294,10 +290,6 @@ QFrame#routeLink[aside="true"][strip="true"] {{
     border-top-color: {border};
     border-top-right-radius: 0;
     border-bottom-left-radius: {radius_card}px;
-}}
-
-QFrame#routeLink[aside="true"]:focus {{
-    border-color: {link_text};
 }}
 
 /* The sample card's inventory line starts under a rule (plan P7). */
@@ -344,7 +336,7 @@ QToolButton#tableLink:hover {{
 
 QLabel#scopeBadge {{
     border: 1px solid {border_strong};
-    border-radius: 4px;
+    border-radius: {radius_badge}px;
     color: {text_muted};
     font-size: {type_caption}pt;
     font-weight: 600;

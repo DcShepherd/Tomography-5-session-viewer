@@ -132,7 +132,7 @@ class Captures:
             accepted = self.tab.rendering.accepted
             assert accepted is not None
             recipe = self.output_recipe()
-            requests = [(job, "This snapshot is already pending.") for job in self.pending]
+            requests = [(job, "This snapshot is already pending") for job in self.pending]
             requests.extend((failure.job, "This snapshot needs recovery. Use Retry or Dismiss in Captures.")
                             for failure in self.failures)
             for job, message in requests:

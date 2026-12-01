@@ -34,7 +34,7 @@ class TomogramsAside:
         self.link = RouteLink(route, dashboard.tomograms_requested.emit, name="Open the Tomograms tab",
                               description=f"{count_phrase(count, 'tomogram')} from {folders}, linked to this acquisition scope.")
         self.link.setProperty("aside", True)
-        self.link.setToolTip("Open the tomograms of this scope in the Tomograms tab.")
+        self.link.setToolTip("Open the tomograms of this scope in the Tomograms tab")
 
         self.heading = card_title("Tomograms", TabKey.TOMOGRAMS)
 

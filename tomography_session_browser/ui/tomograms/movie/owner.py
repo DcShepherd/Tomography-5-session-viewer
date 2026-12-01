@@ -15,7 +15,7 @@ import tempfile
 import threading
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from PySide6.QtCore import QObject, QRunnable, QSize, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QPushButton
 
@@ -29,19 +29,23 @@ from tomography_session_browser.services.movie.export import (clear_previews, pr
 from tomography_session_browser.services.movie.frames import FrameSource
 from tomography_session_browser.services.movie.models import MovieFailure, MovieRequest
 from tomography_session_browser.ui.tomograms.layout_controls import TOOL_CELL, canvas_icon
+from tomography_session_browser.ui.shortcut_text import key_text, with_key
+from tomography_session_browser.ui.tomograms.commands import KEYS
 from tomography_session_browser.ui.widgets import message_sheet
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD, SPACE_S
+from tomography_session_browser.ui.icons import icon_size
 
 if TYPE_CHECKING:
     from tomography_session_browser.ui.tomograms.movie.dialog import MovieDialog
     from tomography_session_browser.ui.tomograms.movie.progress import MovieProgressDialog
     from tomography_session_browser.ui.tomograms.tab import TomogramTab
 
-FILM_TOOLTIP = "Save these planes as a movie (Ctrl+E)"
-LAST_SETTINGS_TOOLTIP = "Save these planes as a movie with your last settings (Ctrl+E)"
-NO_TOMOGRAM = "Not available: select a tomogram first."
+FILM_TOOLTIP = "Save these planes as a movie"
+LAST_SETTINGS_TOOLTIP = "Save these planes as a movie with your last settings"
+NO_TOMOGRAM = "Not available: select a tomogram first"
 ONE_PLANE = "Not available: this tomogram has one plane"
 RUNNING = "Not available: a movie export is running"
-STOPPING = "Not available: the cancelled export is still stopping."
+STOPPING = "Not available: the cancelled export is still stopping"
 WAITING = "The movie dialog opens when the requested plane is shown…"
 LOGGER = logging.getLogger(__name__)
 
@@ -124,9 +128,9 @@ class MovieExport:
         self.button.setObjectName("tomogramFilm")
         self.button.setAccessibleName("Export movie")
         self.button.setIcon(canvas_icon("film"))
-        self.button.setIconSize(QSize(16, 16))
-        # Only the width: the rate group's QSS sets the height of both cells (24 px).
-        self.button.setFixedWidth(TOOL_CELL + 2)
+        self.button.setIconSize(icon_size(ICON_STANDARD))
+        # A 28 px square: the rate group's QSS sets the height of both cells.
+        self.button.setFixedWidth(TOOL_CELL)
         self.button.clicked.connect(self.open)
         # The film button is joined to the rate button: the movie starts with that rate.
         self.group = QFrame(tab)
@@ -135,15 +139,16 @@ class MovieExport:
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
         row.addWidget(tab.playback.rate_button)
+        # An 8 px gap between the two targets; a hairline left them 1 px apart (polish batch 6, B10).
         self.hair = QFrame(self.group)
-        self.hair.setObjectName("tomogramToolHair")
-        self.hair.setFixedSize(1, 14)
+        self.hair.setObjectName("tomogramRateGap")
+        self.hair.setFixedSize(SPACE_S, 14)
         row.addWidget(self.hair)
         row.addWidget(self.button)
         menu = tab.playback.rate_button.menu()
         assert menu is not None
         self.separator = menu.addSeparator()
-        self.menu_action = QAction("Export movie…\tCtrl+E", menu)
+        self.menu_action = QAction(f"Export movie\t{key_text(KEYS['tomograms.export-movie'])}", menu)
         self.menu_action.triggered.connect(self.open)
         menu.addAction(self.menu_action)
         self.place(False)
@@ -185,7 +190,8 @@ class MovieExport:
 
     def refresh(self) -> None:
         reason = self.reason()
-        tip = reason or (LAST_SETTINGS_TOOLTIP if self.tab.state.row_key in self.last_settings else FILM_TOOLTIP)
+        tip = reason or with_key(LAST_SETTINGS_TOOLTIP if self.tab.state.row_key in self.last_settings else FILM_TOOLTIP,
+                                 KEYS["tomograms.export-movie"])
         self.button.setEnabled(not reason)
         self.button.setToolTip(tip)
         self.menu_action.setEnabled(not reason)

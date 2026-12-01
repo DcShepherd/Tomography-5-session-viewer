@@ -114,7 +114,7 @@ class LoadingOverlay(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._message = "Loading session..."
+        self._message = "Loading session…"
         self._detail = "Please wait while the session is prepared."
         self._stage = _STAGE_KEYS[0]
         self._progress: tuple[str, int, int] | None = None

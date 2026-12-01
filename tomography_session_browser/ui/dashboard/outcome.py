@@ -13,7 +13,7 @@ from tomography_session_browser.ui.widgets.link_button import link_button
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from tomography_session_browser.presentation.dashboard.models import DashboardFilterModel, DashboardModel
@@ -209,40 +209,61 @@ def _by_sample_table(dashboard: SessionDashboard, rows: tuple[BySampleRowModel, 
     # Sample and the counts are small, the tilt-series column carries a bar.
     for column, stretch in enumerate((3, 8, 6, 5, 3)):
         grid.setColumnStretch(column, stretch)
+    # The count columns and their headings sit at the right, so the digits line up (A5).
     for column, heading in enumerate(("Sample", "Tilt series", "Batch positions", "Search maps", "Overviews")):
         label = QLabel(heading)
         label.setObjectName("tableHead")
-        grid.addWidget(label, 0, column)
+        if column in _COUNT_COLUMNS:
+            grid.addWidget(label, 0, column, Qt.AlignmentFlag.AlignRight)
+        else:
+            grid.addWidget(label, 0, column)
+    right = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight
     for index, row in enumerate(rows, start=1):
         grid.addWidget(_sample_cell(dashboard, row), index, 0, Qt.AlignmentFlag.AlignVCenter)
         grid.addWidget(_tilt_cell(row), index, 1, Qt.AlignmentFlag.AlignVCenter)
         grid.addWidget(_batch_cell(row), index, 2, Qt.AlignmentFlag.AlignVCenter)
         grid.addWidget(_maps_cell(row), index, 3, Qt.AlignmentFlag.AlignVCenter)
-        grid.addWidget(_plain(f"{row.overviews:,}"), index, 4, Qt.AlignmentFlag.AlignVCenter)
+        grid.addWidget(_plain(f"{row.overviews:,}"), index, 4, right)
     return grid_widget
+
+
+#: The by-sample columns that hold counts: right-aligned.
+_COUNT_COLUMNS = frozenset({2, 3, 4})
+
+
+def tabular_figures(label: QLabel) -> QLabel:
+    """Digits of one width (``tnum``), so the numbers in a column line up at any weight (C5)."""
+
+    font = label.font()
+    font.setFeature(QFont.Tag("tnum"), 1)
+    label.setFont(font)
+    return label
 
 
 def _plain(text: str, *, tier: str = TIER_PRIMARY) -> QLabel:
     label = QLabel(text)
     apply_tier(label, tier)
-    return label
+    return tabular_figures(label)
 
 
 def _toned(text: str, tone: str) -> QLabel:
     label = QLabel(text)
     label.setObjectName("toneText")
     label.setProperty("tone", status_tone(tone))
-    return label
+    return tabular_figures(label)
 
 
-def _row(*parts: QWidget) -> QWidget:
+def _row(*parts: QWidget, right: bool = False) -> QWidget:
     cell = QWidget()
     layout = QHBoxLayout(cell)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(SPACE_XS)
+    if right:
+        layout.addStretch(1)
     for part in parts:
         layout.addWidget(part)
-    layout.addStretch(1)
+    if not right:
+        layout.addStretch(1)
     return cell
 
 
@@ -271,7 +292,7 @@ def _sample_cell(dashboard: SessionDashboard, row: BySampleRowModel) -> QWidget:
     reason.setWordWrap(True)
     layout.addWidget(reason)
     cell.setToolTip(
-        "More than one collection sample is linked to this grid, so there is no single summary to open."
+        "More than one collection sample is linked to this grid, so there is no single summary to open"
     )
     return cell
 
@@ -302,11 +323,11 @@ def _batch_cell(row: BySampleRowModel) -> QWidget:
         inferred = _toned(f"+ {row.inferred_failed_batches:,} inferred failed", "failed")
         apply_tier(inferred, TIER_SUPPORTING)
         parts.append(inferred)
-    return _row(*parts)
+    return _row(*parts, right=True)
 
 
 def _maps_cell(row: BySampleRowModel) -> QWidget:
     parts: list[QWidget] = [_plain(f"{row.search_maps:,}")]
     if row.incomplete_search_maps:
         parts += [_plain("·", tier=TIER_SUPPORTING), _toned(f"{row.incomplete_search_maps:,} incomplete", "warning")]
-    return _row(*parts)
+    return _row(*parts, right=True)

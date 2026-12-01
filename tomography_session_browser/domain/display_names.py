@@ -1,8 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 import re
 
 from tomography_session_browser.domain.enums import SessionKind
+
+
+#: The word for a field that the microscope files do not have (T12). A value
+#: the app cannot work out from data it has says "unknown" instead.
+NOT_RECORDED = "Not recorded"
+
+#: An empty table cell: a narrow column has no room for "Not recorded" (T12).
+EMPTY_CELL = "–"
 
 
 _SEARCH_MAP_OVERVIEW_RE = re.compile(
@@ -39,6 +48,13 @@ def count_phrase(count: int, singular: str, plural: str | None = None) -> str:
 
     noun = singular if count == 1 else (plural if plural is not None else f"{singular}s")
     return f"{count:,} {noun}"
+
+
+def names_text(names: Sequence[str], shown: int = 3) -> str:
+    """The first ``shown`` names, joined by commas, and how many more there are: "a, b, c and 2 more"."""
+
+    head = ", ".join(names[:shown])
+    return head if len(names) <= shown else f"{head} and {len(names) - shown} more"
 
 
 def format_search_tile_display_name(name: str | None, search_map_name: str | None) -> str:

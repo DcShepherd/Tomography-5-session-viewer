@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from tomography_session_browser.domain.display_names import count_phrase
+from tomography_session_browser.presentation.formatting import sentences
 from tomography_session_browser.presentation.tomogram_state import TomogramViewState
 from tomography_session_browser.services.volume.review_repository import ReviewRecord, ReviewRepository, record_id
 
@@ -94,15 +95,13 @@ def movie_page(repository: ReviewRepository, identities: frozenset[tuple[str, st
 
 
 def movie_count_tooltip(count: int, *, available: bool, refreshing: bool, error: str) -> str:
+    """One sentence has no full stop; with more, each has one (Q-DL-1)."""
     if not available:
-        return "Movie count unavailable." + (" Loading movie history." if refreshing else "")
-    text = f"Show the {count_phrase(count, 'movie')} of this tomogram."
-    if refreshing:
-        text += " Refreshing; this is the last known count."
-    if error:
-        text += " Refresh unavailable."
-    return text
+        return sentences("Movie count unavailable", "Loading movie history" if refreshing else "")
+    return sentences(f"Show the {count_phrase(count, 'movie')} of this tomogram",
+                     "Refreshing; this is the last known count" if refreshing else "",
+                     "Refresh unavailable" if error else "")
 
 
-#: Why a Movies… command is off for a row with no saved movie (D8).
+#: Why a Movies command is off for a row with no saved movie (D8).
 NO_MOVIES = "Not available: no saved movies. Press Ctrl+E to save one."

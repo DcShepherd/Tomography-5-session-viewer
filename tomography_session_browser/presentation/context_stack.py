@@ -121,6 +121,10 @@ class ContextStack:
     selection: str = ""
     marker: str = ""
     relationship: str = ""
+    #: The session a linked group borrows its Atlas context from (D9 V3.1).
+    #: Display only, on the scope line; never part of ``scope_label``, the
+    #: crumbs or ``to_text``, which other surfaces reuse.
+    atlas_source: str = ""
     filter_text: str = ""
     filter_visible: int | None = None
     filter_total: int | None = None
@@ -206,6 +210,7 @@ def build_context_stack(
     selection_name: str | None = None,
     marker_name: str | None = None,
     relationship: str = "",
+    atlas_source: str = "",
     filter_text: str = "",
     filter_visible: int | None = None,
     filter_total: int | None = None,
@@ -227,6 +232,7 @@ def build_context_stack(
         selection=(selection_name or "").strip(),
         marker=(marker_name or "").strip(),
         relationship=relationship.strip(),
+        atlas_source=atlas_source.strip(),
         filter_text=filter_text.strip(),
         filter_visible=filter_visible,
         filter_total=filter_total,

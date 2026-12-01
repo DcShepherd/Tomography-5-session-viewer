@@ -208,7 +208,9 @@ class PreviewCamera:
                 self.refitting = False
             self.view.parts.marker_layer.marker_redraw_debounce.start()
         if self.zoom_changed is not None:
-            QTimer.singleShot(0, self.report_zoom)
+            # The view is the context: a view deleted before the next turn
+            # (its window closed) drops the report instead of running it.
+            QTimer.singleShot(0, self.view, self.report_zoom)
 
     def zoom_in(self) -> None:
         self.scale_by_center(BUTTON_ZOOM_STEP)
@@ -730,7 +732,7 @@ class PreviewCamera:
         self.zoom = zoom
         self.record_view_range()
         self.report_zoom()
-        self.view.parts.marker_layer.redraw_markers()
+        self.view.parts.marker_layer.redraw_at_rest()
         if landed is not None:
             landed()
 

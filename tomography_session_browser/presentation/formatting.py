@@ -6,6 +6,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from tomography_session_browser.domain.display_names import NOT_RECORDED
 from tomography_session_browser.domain.models import TiltSeries
 from tomography_session_browser.domain.units import ANGSTROM_PER_PIXEL, DEGREE, NANOMETRE_PER_PIXEL
 from tomography_session_browser.services.timeline_service import parse_datetime
@@ -25,9 +26,16 @@ def format_length_from_meters(value: float) -> str:
     return f"{value:.3g} m"
 
 
+#: A value the app cannot work out from data it has (Group B of T12).
+UNKNOWN = "unknown"
+
+#: Both missing-value words; a summary of several values leaves them out.
+MISSING_WORDS = frozenset({NOT_RECORDED, UNKNOWN})
+
+
 def display_value(value: Any) -> str:
     if value is None:
-        return "unknown"
+        return NOT_RECORDED
     if isinstance(value, float):
         return f"{value:g}"
     return str(value)
@@ -35,9 +43,31 @@ def display_value(value: Any) -> str:
 
 def number_text(value: float | None, unit: str | None = None) -> str:
     if value is None:
-        return "unknown"
+        return NOT_RECORDED
     suffix = f" {unit}" if unit else ""
     return f"{value:g}{suffix}"
+
+
+def sentences(*parts: str) -> str:
+    """The non-empty ``parts`` as one text: a lone part has no full stop, several have one each.
+
+    The rule for tooltips and toasts (Q-DL-1): "Show the 3 captures of this
+    tomogram", but "Show the 3 captures of this tomogram. Snapshots need
+    recovery." Write each part without its full stop; one that has one keeps
+    only one. A part that ends with "?", "!" or "…" keeps its own mark, and a
+    lone part that is already two sentences ends with a full stop.
+    """
+
+    kept = [part.strip() for part in parts if part and part.strip()]
+    if not kept:
+        return ""
+    if len(kept) == 1 and not _NEXT_SENTENCE.search(kept[0]):
+        return kept[0][:-1] if kept[0].endswith(".") and not kept[0].endswith("..") else kept[0]
+    return " ".join(part if part.endswith((".", "?", "!", "…")) else part + "." for part in kept)
+
+
+#: A full stop, "?" or "!" that a further sentence follows.
+_NEXT_SENTENCE = re.compile(r"[.?!](?=\s+[A-Z0-9“\"'(])")
 
 
 def two_decimals(value: float) -> str:
@@ -48,6 +78,21 @@ def two_decimals(value: float) -> str:
 
     text = f"{round(value, 2):.2f}".rstrip("0").rstrip(".")
     return "0" if text in {"-0", ""} else text
+
+
+def short_count(count: int) -> str:
+    """A count in at most four characters up to 99,499: "999", "1.2k", "9.9k", "12k".
+
+    Under 1,000 the count is exact. To 9,949 it has one decimal ("1k" for
+    1,000 to 1,049); from 9,950 it is whole thousands, rounded half up. The
+    caller shows the exact count elsewhere (a tooltip, an accessible name).
+    """
+
+    if count < 1000:
+        return f"{count:,}"
+    if count < 9950:
+        return f"{count / 1000:.1f}".removesuffix(".0") + "k"
+    return f"{(count + 500) // 1000:,}k"
 
 
 def format_tilt_angle(angle: float) -> str:
@@ -70,18 +115,19 @@ def angle_range_text(value: tuple[float, float] | None) -> str:
     """
 
     if value is None:
-        return "unknown"
+        return NOT_RECORDED
     return f"{format_tilt_angle(value[0])} to {format_tilt_angle(value[1])}"
 
 
 def binning_text(value: int | None) -> str:
-    return f"{value}×" if value is not None else "unknown"
+    return f"{value}×" if value is not None else NOT_RECORDED
 
 
-def common_text(values: list[str]) -> str:
-    useful = [value for value in values if value != "unknown"]
+def common_text(values: list[str], *, missing: str = NOT_RECORDED) -> str:
+    """One text for several values; missing words are left out, ``missing`` when all are."""
+    useful = [value for value in values if value not in MISSING_WORDS]
     if not useful:
-        return "unknown"
+        return missing
     unique = set(useful)
     numeric_values = [
         (number, value)
@@ -127,7 +173,7 @@ def format_timestamp(value: Any) -> str:
     """
 
     if value is None or value == "":
-        return "unknown"
+        return NOT_RECORDED
     if isinstance(value, datetime):
         return value.strftime(_DISPLAY_TIMESTAMP_FORMAT)
 
@@ -158,7 +204,7 @@ def series_duration_seconds(tilt_series: TiltSeries) -> float | None:
 
 def format_duration_long(seconds: float | None) -> str:
     if seconds is None:
-        return "unknown"
+        return NOT_RECORDED
     minutes, second = divmod(int(round(seconds)), 60)
     hours, minute = divmod(minutes, 60)
     if hours:

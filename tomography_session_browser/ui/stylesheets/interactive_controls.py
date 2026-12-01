@@ -39,7 +39,6 @@ QLabel#viewerLinkedReason {{
     font-size: {type_caption}pt;
 }}
 
-
 QPushButton#contextClearFilter:hover {{
     color: {link_text_hover};
     text-decoration: underline;
@@ -115,20 +114,23 @@ QPushButton#dashboardFilterButton:disabled {{
 }}
 
 /* Segmented control (D2): one track; the chosen segment takes the selection
-   fill, as a checked toolbar toggle takes the soft accent. */
+   fill, as a checked toolbar toggle takes the soft accent. The segment sits
+   4 px inside the track's edge (its 1 px border and a 3 px margin), so its
+   corner is the track's less 4 (plan R2). The margin took 2 px of the old
+   vertical padding and 2 px of the side padding, so the track keeps its size. */
 QFrame#segmentedControl {{
     background: {panel};
     border: 1px solid {border_strong};
-    border-radius: {radius_control}px;
+    border-radius: {radius_field}px;
 }}
 
 QToolButton#segmentButton {{
     background: transparent;
     border: 1px solid transparent;
     border-radius: {radius_control}px;
-    margin: 1px;
+    margin: 3px;
     color: {text_muted};
-    padding: 2px 12px;
+    padding: 0 10px;
     font-weight: 500;
 }}
 
@@ -141,10 +143,6 @@ QToolButton#segmentButton:checked {{
     background: {selection};
     color: {selection_text};
     font-weight: 600;
-}}
-
-QToolButton#segmentButton:focus {{
-    border-color: {accent};
 }}
 
 /* A list of one, collapsed to a selector above the canvas (B5.2). */
@@ -163,11 +161,6 @@ QToolButton#viewerShowList:hover {{
     color: {text};
 }}
 
-QToolButton#viewerListToggle:focus,
-QToolButton#viewerShowList:focus {{
-    border-color: {accent};
-}}
-
 QToolButton#viewerCompactItem {{
     background: {surface};
     border: 1px solid {border_strong};
@@ -179,10 +172,6 @@ QToolButton#viewerCompactItem {{
 
 QToolButton#viewerCompactItem:hover {{
     background: {surface_hi};
-}}
-
-QToolButton#viewerCompactItem:focus {{
-    border-color: {accent};
 }}
 
 QToolButton#viewerCompactItem::menu-indicator {{
@@ -213,7 +202,9 @@ QToolButton#exposureChip {{
     border-radius: {radius_control}px;
     color: {text};
     min-width: 30px;
-    min-height: 26px;
+    min-height: {control_inner}px;
+    max-height: {control_inner}px;  /* a tool button adds room for its label */
+    padding: 0;
 }}
 
 QToolButton#exposureChip:hover {{
@@ -235,12 +226,8 @@ QToolButton#exposureChip:checked {{
     font-weight: 600;
 }}
 
-QToolButton#exposureChip:focus {{
-    border-color: {accent};
-}}
-
-/* A segment with nothing behind it (a list's "Failed 0") stays readable, as a
-   plain word: it says there are none, and cannot be chosen. */
+/* A status segment reads as a plain word until it is chosen. A segment with
+   nothing behind it is hidden (J4), so none is disabled. */
 QWidget#viewerFilterBar QToolButton#segmentButton:enabled:!checked {{
     color: {text};
 }}
@@ -251,10 +238,18 @@ QToolButton#segmentButton:disabled {{
     font-weight: 400;
 }}
 
+/* Glyph mode (J4, Q-P4-3 a): tighter segments, so that four statuses with
+   short counts fit the list column. Only the side margin changes, so the
+   row keeps its height and the fill keeps its vertical inset. */
+QWidget#viewerFilterBar QToolButton#segmentButton[glyphs="true"] {{
+    padding: 0 2px;
+    margin: 3px 2px;
+}}
+
 QLabel#searchMapSummaryChip {{
     background: {surface_alt};
     border: 1px solid {border};
-    border-radius: {radius_control}px;
+    border-radius: {radius_badge}px;
     padding: 3px 8px;
     font-size: {type_caption}pt;
     font-weight: 600;
@@ -287,9 +282,6 @@ QTableView#bulkPixelTable::item:hover,
 QTableView#bulkPixelTable::item:disabled {{
     background: transparent;
 }}
-QTableView#bulkPixelTable::item:focus {{
-    background: {accent_soft};
-}}
 
 /* Capture widgets own their padding and size hints. Delegate padding would
    subtract space from those widgets and clip group labels and controls. */
@@ -302,19 +294,16 @@ QListWidget#contactSheetCaptures::item:selected {{
     color: {selection_text};
 }}
 
+/* One field pattern (polish batch 6): 32 px, 12 px text inset, ``ui.widgets.field``. */
 QLineEdit#treeSearch,
-QLineEdit#viewerFilter {{
+QLineEdit#viewerFilter,
+QLineEdit[fieldPattern="true"] {{
     background: {surface};
     border: 1px solid {border};
-    border-radius: {radius_control}px;
+    border-radius: {radius_field}px;
     color: {text};
-    padding: 6px 10px;
-    min-height: 24px;
-}}
-
-QLineEdit#treeSearch:focus,
-QLineEdit#viewerFilter:focus {{
-    border-color: {accent};
+    padding: 0 8px 0 12px;
+    min-height: {field_inner}px;
 }}
 
 QTreeWidget#projectTree,
@@ -332,32 +321,11 @@ QTreeWidget#viewerList::item {{
     padding: 5px 8px;
 }}
 
-/* Match the ID rules above; the generic focus selector cannot override them.
-   Borders are reserved at rest, so focus changes colour, never geometry. */
-QTreeWidget#projectTree:focus,
-QTreeWidget#viewerList:focus,
-QPushButton#viewerNavButton:focus,
-QPushButton#contextClearFilter:focus,
-QPushButton#secondaryAction:focus,
-QToolButton#inlineLink:focus,
-QToolButton#tableLink:focus,
-QToolButton#metaCopyButton:focus,
-QPushButton#dashboardFilterButton:focus,
-QToolButton#dashboardFilterButton:focus {{
-    border-color: {link_text};
-}}
-
 QPushButton#contextClearFilter,
 QPushButton#secondaryAction,
 QToolButton#inlineLink,
 QToolButton#tableLink {{
     border: 1px solid transparent;
-}}
-
-/* These base rules follow the colour-only focus rules to reserve the border;
-   a pseudo-state still has greater specificity than its base selector. */
-QPushButton#primaryButton:focus {{
-    border-color: {text_strong};
 }}
 
 QTreeWidget#viewerList::item {{
@@ -367,6 +335,12 @@ QTreeWidget#viewerList::item {{
 /* The panel owns the common filter/list gutter; keep the scrollbar inside it. */
 QTreeWidget#viewerList {{
     padding: 0;
+}}
+
+/* Stacked over Context, the list shares Context's surface (D9 V4, board 8
+   S1); its border stays reserved for the keyboard-focus outline. */
+QTreeWidget#viewerList[stacked="true"] {{
+    background: {background};
 }}
 
 /* Hover on these two views is painted by their delegates, faded by
@@ -407,7 +381,7 @@ QTreeWidget#reportScopeTree,
 QScrollArea#reportPreview {{
     background: {surface};
     border: 1px solid {border};
-    border-radius: {radius_card}px;
+    border-radius: {radius_panel}px;
 }}
 
 QWidget#reportPreviewContent {{
@@ -461,9 +435,8 @@ QTreeWidget#reportScopeTree::item:hover {{
     background: transparent;
 }}
 
-/* The generic tree focus border, stated for the ID as for the trees above. */
+/* No native focus rectangle: the tree paints the ring on its current row. */
 QTreeWidget#reportScopeTree:focus {{
-    border: 1px solid {accent};
     outline: 0;
 }}
 
@@ -493,6 +466,13 @@ QTabBar::tab:selected {{
    (plan F5.3, ui/widgets/sliding_tab_bar.py). The fills and underline are
    for any other tab bar. */
 
+/* A list's band row stands level with the main tab bar and takes the tabs'
+   resting fill, so the status segments read as part of the strip
+   (ui/viewer/list_chrome.py ListBandRow). */
+QWidget#listBand {{
+    background: {surface};
+}}
+
 QTabBar QToolButton {{
     background: {surface_alt};
     color: {text};
@@ -509,13 +489,6 @@ QTabBar QToolButton:hover {{
 
 QLabel#mutedLabel {{
     color: {text_muted};
-}}
-
-QFrame#dashboardCard:focus,
-QFrame#dashboardCard[keyboardFocus="true"],
-QWidget#statusTileGrid:focus,
-QWidget#acquisitionTimeline:focus {{
-    border: 1px solid {accent};
 }}
 
 /* CardFrame draws one border, including rest/link/focus, so translucent
@@ -556,8 +529,12 @@ QGraphicsView {{
     border-radius: 0;
 }}
 
-QWidget#centralShell,
+QSplitter#workArea,
+QWidget#workAreaLeft,
+QWidget#listColumn,
+QWidget#listSlot,
 QWidget#contextShell,
+QWidget#contextSlot,
 QWidget#projectPanel,
 QWidget#viewerListPanel,
 QWidget#viewerCanvasShell,
@@ -573,5 +550,11 @@ QTabWidget#mainTabs::pane,
 QScrollArea#dashboardScroll,
 QScrollArea#metadataScroll {{
     background: {background};
+}}
+
+/* Context folded to one line under Image settings (polish batch 8, A11). */
+QWidget#contextFold {{
+    background: {background};
+    border-top: 1px solid {border};
 }}
 """

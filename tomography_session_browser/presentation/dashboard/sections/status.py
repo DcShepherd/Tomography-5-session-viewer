@@ -25,7 +25,6 @@ from tomography_session_browser.presentation.dashboard.models import (
 )
 from tomography_session_browser.services.item_status import (
     ItemStatusContext,
-    display_status_label,
     item_list_status,
 )
 from tomography_session_browser.services.tilt_series_validation import SOURCE_NONE, TiltSeriesValidation, tilt_range_evidence
@@ -38,7 +37,7 @@ def search_map_is_incomplete(search_map: SearchMap, context: ItemStatusContext) 
     so the count and the rows a drill-down opens cannot disagree.
     """
 
-    return display_status_label(item_list_status(search_map, context).status) == "Incomplete"
+    return item_list_status(search_map, context).status in (RowStatus.PARTIAL, RowStatus.INCOMPLETE)
 
 
 def _tile_status_counts(
@@ -117,9 +116,11 @@ def overview_status(overview: Overview) -> str:
         return TILE_STATUS_MISSING
 
 
-#: A list row's verdict as a card tile, so the card reads what the row reads.
+#: A list row's verdict as a card tile. Most tiles read what the row reads; a
+#: row that reads "No acquisitions" shows the complete tile (no tile of its own, T22).
 _ROW_TILE_STATUS: dict[str, str] = {
     RowStatus.DONE: TILE_STATUS_COMPLETE,
+    RowStatus.NO_ACQUISITIONS: TILE_STATUS_COMPLETE,
     RowStatus.PARTIAL: TILE_STATUS_WARNING,
     RowStatus.INCOMPLETE: TILE_STATUS_WARNING,
     RowStatus.FAILED: TILE_STATUS_FAILED,

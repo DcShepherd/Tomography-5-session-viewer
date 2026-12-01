@@ -2,6 +2,25 @@
 from pathlib import Path, PureWindowsPath
 import re
 
+from tomography_session_browser.parsers.volume_header import fingerprint, is_cloud_placeholder
+
+
+METADATA_LIMIT = 1024 * 1024
+
+
+def read_command(command: Path) -> str:
+    """A command file's text, read whole and unchanged. A cloud-only file is not opened."""
+    before = fingerprint(command)
+    if is_cloud_placeholder(command):
+        raise ValueError("Cloud-only command file: make it available locally, then reload.")
+    if before.size > METADATA_LIMIT:
+        raise ValueError("Command file exceeds the metadata size limit.")
+    with command.open("rb") as stream:
+        data = stream.read(METADATA_LIMIT + 1)
+    if len(data) > METADATA_LIMIT or fingerprint(command) != before:
+        raise ValueError("Command file changed while being read. Reload the folder.")
+    return data.decode('utf-8-sig')
+
 
 def standard_input(text: str, program: str) -> dict[str, tuple[str, ...]]:
     active, blocks = False, 0

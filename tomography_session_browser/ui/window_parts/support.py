@@ -3,9 +3,6 @@ import logging
 from collections.abc import (
     Iterable,
 )
-from typing import (
-    Any,
-)
 from PySide6.QtCore import (
     QRect,
 )
@@ -59,10 +56,6 @@ def first_run_window_rect(available: QRect) -> QRect:
     return QRect(left, top, width, height)
 
 
-def compact_pair(left: Any, right: Any) -> str | None:
-    if left is None and right is None:
-        return None
-    return f"{left if left is not None else 'unknown'} / {right if right is not None else 'unknown'}"
 
 
 

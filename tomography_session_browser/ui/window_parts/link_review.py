@@ -104,20 +104,12 @@ class LinkReviewController(QWidget):
         moved = alignment.records != self.alignment_snapshot.records
         self.snapshot, self.alignment_snapshot = snapshot, alignment
         if (changed or moved) and state.review.workspace.has_sources:
-            parts.viewers.capture_viewer_states()
             workspace = state.review.workspace
             if changed:
                 workspace = workspace.with_link_confirmations(snapshot.records)
             if moved:
                 workspace = workspace.with_alignment_confirmations(alignment.records)
-            state.review.workspace = workspace
-            state.review.scope = state.review.workspace.rebind_scope(state.review.scope)
-            parts.history.prune_history()
-            parts.dashboard_host.invalidate()
-            parts.scopes.populate_tree()
-            parts.viewers.render_viewer_tabs()
-            parts.dashboard.render_session_summary(defer_heavy_cards=False)
-            parts.context.refresh_context_header()
+            parts.loading.publish_revision(workspace)
         self.sync()
         if self.open_source is not None:
             source_id, self.open_source = self.open_source, None
@@ -191,8 +183,8 @@ class LinkReviewController(QWidget):
         count = sum(row.decision != 'confirmed' for row in rows)
         self.review.setText(f'{count} by name only · Review' if count else f'{len(rows)} confirmed name links · Review')
         ui.tomogram_tab.status.show_action(self.review, bool(rows))
-        self.review.setToolTip("Name-link decisions are being saved." if self.busy else "Review name-only parent links")
-        self.unlink.setToolTip("Name-link decisions are being saved." if self.busy else "Remove this confirmed name-only parent link")
+        self.review.setToolTip("Name-link decisions are being saved" if self.busy else "Review name-only parent links")
+        self.unlink.setToolTip("Name-link decisions are being saved" if self.busy else "Remove this confirmed name-only parent link")
         self.review.setEnabled(not self.busy)
         self.unlink.setEnabled(not self.busy)
         value = ui.tomogram_tab.current_object() if ui.tabs.currentIndex() == TAB_LABELS.index(TabKey.TOMOGRAMS) else None

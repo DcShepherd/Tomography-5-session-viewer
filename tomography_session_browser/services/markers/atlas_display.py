@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from tomography_session_browser.domain.identity import entity_key_text
-from tomography_session_browser.domain.markers import ImageMarker
+from tomography_session_browser.domain.markers import AtlasLodRole, ImageMarker
 from tomography_session_browser.domain.models import BatchPosition, TiltSeries
 from tomography_session_browser.services.markers.context import MarkerContext
 
@@ -43,10 +43,10 @@ def visible_atlas_markers(
     visible: list[ImageMarker] = []
     for marker in markers:
         role = marker.metadata.get("atlas_lod_role")
-        if role in {"batch_position", "per_exposure"}:
+        if role in {AtlasLodRole.BATCH_POSITION, AtlasLodRole.PER_EXPOSURE}:
             batch_id = marker.metadata.get("batch_position_id") or marker.metadata.get("batch_id") or marker.linked_object_id
             keep = _shown(batch_keys.get(str(batch_id or "")), display_filter.visible_batch_keys)
-        elif role == "unattributed":
+        elif role == AtlasLodRole.UNATTRIBUTED:
             keep = _shown(tilt_keys.get(marker.linked_object_id or ""), display_filter.visible_tilt_keys)
         else:
             keep = True

@@ -17,12 +17,16 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCom
 from tomography_session_browser.presentation.design_tokens import CANVAS_CHROME, SPACE_S
 from tomography_session_browser.presentation.tomogram_geometry import NO_PLANE
 from tomography_session_browser.ui.icons import themed_icon
+from tomography_session_browser.ui.shortcut_text import key_text, with_key
+from tomography_session_browser.ui.tomograms.commands import KEYS, focus_tooltip
 from tomography_session_browser.ui.widgets.elided_label import ElidedLabel
 from tomography_session_browser.ui.tomograms.oblique_controls import ObliqueControls
+from tomography_session_browser.ui.icons import icon_size
+from tomography_session_browser.presentation.design_tokens import CONTROL_HEIGHT, ICON_STANDARD
 
-ICON_SIZE = QSize(16, 16)
+ICON_SIZE = icon_size(ICON_STANDARD)
 #: The height and minimum width of one toolbar cell; its group adds 4 px.
-TOOL_CELL = 24
+TOOL_CELL = CONTROL_HEIGHT  # 28 px (polish batch 6)
 #: The toolbar starts fully compact and only gains labels that still fit on its
 #: row, so its height (and the panes under it) never changes after first layout.
 COMPACTEST = 4
@@ -188,7 +192,7 @@ class Versions(QComboBox):
             button.setToolTip(self.itemData(index, Qt.ItemDataRole.ToolTipRole) or text)
             if text in self.icons:
                 button.setIcon(canvas_icon(self.icons[text]))
-                button.setIconSize(ICON_SIZE)
+                button.setIconSize(icon_size(ICON_STANDARD))
                 button.setText("")
                 button.setAccessibleName(text)
                 if self.canvas:
@@ -215,19 +219,25 @@ def icon_button(parent: QWidget, icon: str, name: str, tip: str, *, checkable: b
     button = QPushButton(parent)
     button.setObjectName("tomogramIconButton")
     button.setIcon(canvas_icon(icon))
-    button.setIconSize(ICON_SIZE)
+    button.setIconSize(icon_size(ICON_STANDARD))
     button.setAccessibleName(name)
     button.setToolTip(tip)
     button.setCheckable(checkable)
     return button
 
 
-def glyph_button(parent: QWidget, glyph: str, name: str, tip: str = "") -> QPushButton:
-    """A one-character cell: − and + of a stepper, or ?."""
-    button = QPushButton(glyph, parent)
+def more_button(parent: QWidget, name: str) -> QPushButton:
+    """"More" with a down chevron after it, for controls that do not fit (polish batch 5, P-2)."""
+    button = QPushButton("More", parent)
     button.setObjectName("tomogramIconButton")
+    button.setProperty("textual", True)
+    button.setProperty("menuIndicator", "none")
+    button.setIcon(canvas_icon("chevron-down"))
+    button.setIconSize(icon_size(ICON_STANDARD))
+    # Right to left puts the chevron after the word; the menu opens under the button's right edge.
+    button.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
     button.setAccessibleName(name)
-    button.setToolTip(tip)
+    button.setToolTip("Show the controls that do not fit")
     return button
 
 
@@ -321,12 +331,30 @@ class CanvasToolbar(QWidget):
         tab.zoom_out_button.setVisible(level < 4)
         tab.zoom_in_button.setVisible(level < 4)
 
+    def set_more_caption(self, level: int) -> None:
+        """"More" keeps its word until the Slices label gives way to its icon; then the chevron alone."""
+        more = getattr(self, "more", None)
+        if more is None:
+            return
+        compact = level >= 3
+        more.setText("" if compact else "More")
+        more.setProperty("textual", not compact)
+        more.style().unpolish(more)
+        more.style().polish(more)
+        more.setMinimumWidth(TOOL_CELL)
+        more.setMaximumWidth(TOOL_CELL if compact else UNBOUNDED)
+
     def needed_width(self) -> int:
-        """One row's width from the controls' current hints (not the layout's cached ones)."""
+        """One row's width from the controls' current hints (not the layout's cached ones).
+
+        A hint is capped at the control's maximum width, as the layout caps it: the
+        chevron-only "More" hints its menu indicator's room but is one cell wide.
+        """
         row = self.layout()
         assert isinstance(row, QHBoxLayout)
-        widths = [row.itemAt(index).widget().sizeHint().width() for index in range(row.count())
-                  if row.itemAt(index).widget() is not None and not row.itemAt(index).widget().isHidden()]
+        widths = [min(widget.sizeHint().width(), widget.maximumWidth())
+                  for widget in (row.itemAt(index).widget() for index in range(row.count()))
+                  if widget is not None and not widget.isHidden()]
         return sum(widths) + row.spacing() * max(0, len(widths) - 1) + 16
 
     def forms(self, tab) -> tuple[ToolbarForm[QWidget], ...]:
@@ -340,6 +368,7 @@ class CanvasToolbar(QWidget):
     def apply_form(self, tab, form: ToolbarForm[QWidget]) -> None:
         """Set every control of the row from the form, and refresh each group's hint for needed_width()."""
         self.apply_level(tab, form.level)  # Labels, the Slices label or icon, and Zoom ±.
+        self.set_more_caption(form.level)
         tab.oblique.angles.setVisible(form.angles == "cell")
         tab.oblique.strip.setVisible(form.angles == "sliders")
         for control, _label in self.overflow_controls:
@@ -435,8 +464,8 @@ def build_toolbar(tab) -> CanvasToolbar:
     row.setSpacing(SPACE_S)
     tab.layout_choice = Versions(toolbar, canvas=True, icons={"Single": "layout-single", "Ortho": "layout-ortho"})
     tab.layout_choice.addItems(("Single", "Ortho"))
-    tab.layout_choice.setItemData(0, "Show one plane (O)", Qt.ItemDataRole.ToolTipRole)
-    tab.layout_choice.setItemData(1, "Show the XY, XZ and YZ planes together (O)", Qt.ItemDataRole.ToolTipRole)
+    tab.layout_choice.setItemData(0, with_key("Show one plane", KEYS["tomograms.single-or-ortho"]), Qt.ItemDataRole.ToolTipRole)
+    tab.layout_choice.setItemData(1, with_key("Show the XY, XZ and YZ planes together", KEYS["tomograms.single-or-ortho"]), Qt.ItemDataRole.ToolTipRole)
     tab.layout_choice.rebuild()
     tab.layout_choice.hide()
     tab.layout_choice.setAccessibleName("Plane layout")
@@ -449,7 +478,7 @@ def build_toolbar(tab) -> CanvasToolbar:
     tab.link_button.setChecked(True)
     tab.link_button.toggled.connect(tab.toggle_linked)
     tab.lines_button = icon_button(toolbar, "crosshair", "Ortho intersection lines",
-        "Show the intersection lines (L). Snapshots do not include them.", checkable=True)
+        with_key("Show the intersection lines. Snapshots do not include them.", KEYS["tomograms.ortho-lines"]), checkable=True)
     tab.lines_button.setChecked(True)
     tab.lines_button.toggled.connect(tab.toggle_lines)
     # The toolbar fitter owns visibility after construction.
@@ -472,9 +501,9 @@ def build_toolbar(tab) -> CanvasToolbar:
     tab.slices_control.setAccessibleName("Slices averaged")
     tab.slices_control.setToolTip("Show the average of this number of planes, to decrease noise")
     tab.slices_control.valueChanged.connect(tab.change_slices)
-    fewer = glyph_button(toolbar, "−", "Fewer slices")
+    fewer = icon_button(toolbar, "minus", "Fewer slices", "")
     fewer.clicked.connect(tab.slices_control.stepDown)
-    more = glyph_button(toolbar, "+", "More slices")
+    more = icon_button(toolbar, "plus", "More slices", "")
     more.clicked.connect(tab.slices_control.stepUp)
     slices = ToolGroup(toolbar, slices_label, tab.slices_icon, fewer, tab.slices_control, more)
     tab.slices_control.setFixedWidth(32)
@@ -482,7 +511,7 @@ def build_toolbar(tab) -> CanvasToolbar:
     row.addWidget(slices)
     row.addStretch()
     # The same − value + shape as Slices; Fit closes the group.
-    zoom_out = tab.zoom_out_button = glyph_button(toolbar, "−", "Zoom out", "Zoom out (-)")
+    zoom_out = tab.zoom_out_button = icon_button(toolbar, "minus", "Zoom out", with_key("Zoom out", KEYS["tomograms.zoom-out"]))
     zoom_out.clicked.connect(lambda: tab.zoom(1 / 1.2))
     # The value opens the presets; the navigator is a setting there, not a zoom level.
     tab.zoom_choice = ZoomValue("Zoom", toolbar)
@@ -490,41 +519,55 @@ def build_toolbar(tab) -> CanvasToolbar:
     tab.zoom_choice.setAccessibleName("Zoom presets")
     tab.zoom_choice.setToolTip("Select the zoom")
     zoom_menu = QMenu(tab)  # A popup follows the application theme, outside the canvas chrome.
-    zoom_menu.addAction("Fit to window\tF", tab.fit)
+    zoom_menu.addAction(f"Fit to window\t{key_text(KEYS['tomograms.fit'])}", tab.fit)
     for zoom in (.25, .5, 1., 2., 4.):
         zoom_menu.addAction(f"{zoom:.0%}", lambda value=zoom: tab.set_zoom(value))
     zoom_menu.addSeparator()
-    tab.navigator_action = zoom_menu.addAction("Navigator when zoomed in\tN")
+    tab.navigator_action = zoom_menu.addAction(f"Navigator when zoomed in\t{key_text(KEYS['tomograms.navigator'])}")
     tab.navigator_action.setCheckable(True)
     tab.navigator_action.triggered.connect(tab.toggle_navigator)
     zoom_menu.aboutToShow.connect(lambda: tab.navigator_action.setChecked(tab.settings.tomogram_navigator_visible))
     tab.zoom_choice.setMenu(zoom_menu)
-    zoom_in = tab.zoom_in_button = glyph_button(toolbar, "+", "Zoom in", "Zoom in (=)")
+    zoom_in = tab.zoom_in_button = icon_button(toolbar, "plus", "Zoom in", with_key("Zoom in", KEYS["tomograms.zoom-in"]))
     zoom_in.clicked.connect(lambda: tab.zoom(1.2))
+    # Fit has its own icon; Focus keeps maximize (E7).
+    tab.fit_button.setParent(toolbar)
+    tab.fit_button.setText("")
+    tab.fit_button.setObjectName("tomogramIconButton")
+    tab.fit_button.setIcon(canvas_icon("fit"))
+    tab.fit_button.setIconSize(icon_size(ICON_STANDARD))
+    tab.fit_button.setAccessibleName("Fit to window")
+    # Fit has its own icon; Focus keeps maximize (E7).
+    tab.fit_button.setParent(toolbar)
+    tab.fit_button.setText("")
+    tab.fit_button.setObjectName("tomogramIconButton")
+    tab.fit_button.setIcon(canvas_icon("fit"))
+    tab.fit_button.setIconSize(icon_size(ICON_STANDARD))
+    tab.fit_button.setAccessibleName("Fit to window")
     row.addWidget(ToolGroup(toolbar, zoom_out, tab.zoom_choice, zoom_in, None, tab.fit_button))
     # Snapshot is the review's main action, so it stays on the canvas; Image keeps its settings.
     tab.snapshot_button.setParent(toolbar)
     tab.snapshot_button.setText("")
     tab.snapshot_button.setObjectName("tomogramIconButton")
     tab.snapshot_button.setIcon(canvas_icon("camera"))
-    tab.snapshot_button.setIconSize(ICON_SIZE)
+    tab.snapshot_button.setIconSize(icon_size(ICON_STANDARD))
     tab.snapshot_button.setAccessibleName("Snapshot")
     row.addWidget(ToolGroup(toolbar, tab.snapshot_button))
-    help_button = glyph_button(toolbar, "?", "Tomogram controls and shortcuts", "Show the keys and mouse controls (?)")
+    help_button = icon_button(toolbar, "help", "Tomogram controls and shortcuts", with_key("Show the keys and mouse controls", KEYS["tomograms.help"]))
     help_button.clicked.connect(tab.show_help)
     tab.focus_button = QPushButton("Focus", toolbar)
     tab.focus_button.setIcon(canvas_icon("maximize"))
-    tab.focus_button.setIconSize(ICON_SIZE)
+    tab.focus_button.setIconSize(icon_size(ICON_STANDARD))
     tab.focus_button.setCheckable(True)
     tab.focus_button.setAccessibleName("Focus")
-    tab.focus_button.setToolTip("Focus the tomogram work area (Ctrl+M)")
+    tab.focus_button.setToolTip(focus_tooltip())
     tab.focus_button.toggled.connect(tab.change_focus)
     tab.image_button.setParent(toolbar)
     tab.image_button.setIcon(canvas_icon("panel-right"))
-    tab.image_button.setIconSize(ICON_SIZE)
+    tab.image_button.setIconSize(icon_size(ICON_STANDARD))
     tab.image_button.setAccessibleName("Image settings")
     row.addWidget(ToolGroup(toolbar, help_button, None, tab.focus_button, None, tab.image_button))
-    toolbar.more = glyph_button(toolbar, '⋯', 'More canvas controls')
+    toolbar.more = more_button(toolbar, 'More canvas controls')
     toolbar.more_menu = QMenu(toolbar)
     toolbar.more.setMenu(toolbar.more_menu)
     toolbar.more_menu.aboutToShow.connect(toolbar.populate_more)
@@ -547,4 +590,5 @@ def build_toolbar(tab) -> CanvasToolbar:
     tab.oblique.angles.setFixedWidth(tab.oblique.angles.fontMetrics().horizontalAdvance('X -180.0°  Y -180.0°  Z -180.0°') + 36)
     tab.oblique.strip.reserve(TOOL_CELL, reserved_width(tab.oblique.strip.values[0].fontMetrics(), ("-180.0°",)))
     toolbar.apply_level(tab, COMPACTEST)
+    toolbar.set_more_caption(COMPACTEST)
     return toolbar

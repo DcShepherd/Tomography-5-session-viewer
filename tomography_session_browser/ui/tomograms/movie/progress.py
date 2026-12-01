@@ -92,7 +92,7 @@ class MovieProgressDialog(QDialog):
         self.open_movie = QPushButton("Open movie", self)
         self.open_movie.setObjectName("primaryButton")
         self.open_movie.clicked.connect(self.open_result)
-        self.change = QPushButton("Change settings…", self)
+        self.change = QPushButton("Change settings", self)
         self.change.setObjectName("primaryButton")
         self.change.clicked.connect(lambda: self.owner.change_settings(self.job))
         for button in (self.cancel, self.folder, self.open_movie, self.change):

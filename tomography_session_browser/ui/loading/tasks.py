@@ -18,10 +18,7 @@ from tomography_session_browser.diagnostics.profiling import NULL_PROFILE, Loadi
 from tomography_session_browser.presentation.prepared_session import prepare_session_ui_payload
 from tomography_session_browser.presentation.workspace import Scope, Workspace
 from tomography_session_browser.services.session_loader import SessionLoader
-from tomography_session_browser.parsers.processing_intake import load_processing_source
 from tomography_session_browser.domain.enums import SessionKind
-from tomography_session_browser.domain.folder_type import ReadAs
-from pathlib import Path
 from tomography_session_browser.ui.loading.requests import LoadJob, LoadCandidate, PreparedLoad
 from tomography_session_browser.services.stack_verification import prepare_stack_verification
 from tomography_session_browser.services.load_results import LoadStage, classify_failure
@@ -114,6 +111,8 @@ def session_load_task(
 
     A folder whose MRC files no record decides, with no kept selection, gives
     its ``FolderQuestion`` instead: nothing from it is read for review (rule 5).
+    A Warp project with two denoised folders and no kept selection gives its
+    ``DenoisedQuestion`` in the same way (Warp format review D3).
     """
 
     path, profile = job.attempt.request.path, job.profile
@@ -129,13 +128,13 @@ def session_load_task(
         _mrc_parser.inspect_cache_miss_hook = lambda: profile.increment("parser_cache_misses")
         try:
             progress.stage.emit(job, "parse")
-            progress.status.emit(job, "Parsing metadata and MRC headers...")
+            progress.status.emit(job, "Parsing metadata and MRC headers…")
             with profile.phase("load_session_worker"), active_profile(profile):
-                loader = SessionLoader(selections=lambda: job.selections)
+                loader = SessionLoader(selections=lambda: job.selections, denoised=lambda: job.denoised)
                 if (question := loader.question(path)) is not None:
                     return question
                 if loader.classify(path) == SessionKind.PROCESSING:
-                    return load_processing_source(Path(path), selected=loader.selection(path) == ReadAs.TOMOGRAMS)
+                    return loader.load_processing(path)
                 return loader.load(
                     path,
                     profile=profile,

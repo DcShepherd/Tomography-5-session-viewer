@@ -27,6 +27,7 @@ from tomography_session_browser.presentation.describe.metadata import (
 )
 from tomography_session_browser.presentation.describe.sections import emit_section
 from tomography_session_browser.presentation.folder_type import selection_text
+from tomography_session_browser.presentation.formatting import MISSING_WORDS, NOT_RECORDED
 from tomography_session_browser.presentation.read_times import READ_INTO_APP, SourceReadTimes, read_time_text
 from tomography_session_browser.presentation.workspace import EntityKind, display_atlases, session_entities
 from tomography_session_browser.services.acquisition_metadata import ACQUISITION_SPOT_LABEL, SEARCH_SPOT_LABEL
@@ -125,7 +126,7 @@ def acquisition_rows(
     batch_positions: Sequence[BatchPosition],
     atlases: Sequence[Atlas],
 ) -> list[str]:
-    """The settings the scope shares; what is unknown is left out.
+    """The settings the scope shares; what is missing is left out.
 
     Spot sizes that agree are one row. A scope with no collection data (an
     atlas session) shows its atlas's magnification and pixel size instead.
@@ -139,7 +140,7 @@ def acquisition_rows(
 
     rows = [_row("Detector", setting("Detector")), _row("Probe mode", setting("Probe mode"))]
     search, acquisition = setting(SEARCH_SPOT_LABEL), setting(ACQUISITION_SPOT_LABEL)
-    if search == acquisition and search != "unknown":
+    if search == acquisition and search not in MISSING_WORDS:
         rows.append(f"Spot size: {search} (search and acquisition)")
     else:
         rows += [_row(SEARCH_SPOT_LABEL, search), _row(ACQUISITION_SPOT_LABEL, acquisition)]
@@ -153,13 +154,13 @@ def acquisition_rows(
         pixel_size = common_xml_pixel_size(metadata)
         rows += [
             _row("Magnification", common_magnification_value(metadata)),
-            _row("Pixel size", f"{pixel_size} (atlas XML)" if pixel_size != "unknown" else pixel_size),
+            _row("Pixel size", f"{pixel_size} (atlas XML)" if pixel_size not in MISSING_WORDS else pixel_size),
         ]
     return [row for row in rows if row]
 
 
 def _row(label: str, value: str) -> str:
-    return "" if value == "unknown" else f"{label}: {value}"
+    return "" if value in MISSING_WORDS else f"{label}: {value}"
 
 
 def scope_pixel_size_text(tilt_series: Sequence[TiltSeries]) -> str:
@@ -173,7 +174,7 @@ def scope_pixel_size_text(tilt_series: Sequence[TiltSeries]) -> str:
 
     known = [tilt for tilt in tilt_series if tilt.pixel_size is not None]
     if not known:
-        return "unknown"
+        return NOT_RECORDED
     texts = {tilt_pixel_size_text(tilt) for tilt in known}
     if len(texts) == 1:
         return texts.pop()

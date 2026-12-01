@@ -14,6 +14,8 @@ _UNIT_TOKENS = frozenset(
     }
 )
 _NUMBER_RE = re.compile(r"^[-+±~≈]?\d[\d.,]*$")
+#: A value that starts with a number ("2×", "+0.33", "15°", "3.39").
+_LEADING_NUMBER_RE = re.compile(r"^\(?[-+±~≈]?\d")
 
 
 def display_value(value: str) -> str:
@@ -31,7 +33,11 @@ def display_value(value: str) -> str:
     for previous, raw, word in zip(words, words[1:], glued[1:]):
         unit = raw.rstrip(",;:)")
         number = previous.lstrip("(")
-        separator = _NO_BREAK_SPACE if unit in _UNIT_TOKENS and _NUMBER_RE.match(number) else " "
+        # A number stays with its unit, and a word with the number it names
+        # ("binning 2×", "median +0.33", "at 15°"; D9 V3.3).
+        names_number = previous.lstrip("(").isalpha() and bool(_LEADING_NUMBER_RE.match(raw))
+        joined = (unit in _UNIT_TOKENS and _NUMBER_RE.match(number)) or names_number
+        separator = _NO_BREAK_SPACE if joined else " "
         result += separator + word
     return result
 

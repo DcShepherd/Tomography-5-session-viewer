@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, Slot, QSignalBlocker, QTimer, QEvent
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLayout, QPushButton,
-                               QSpinBox, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
+                               QSpinBox, QSizePolicy, QVBoxLayout, QWidget,
                                QApplication, QLineEdit, QAbstractSpinBox)
 
 from tomography_session_browser.domain.tomograms import Tomogram, Volume
@@ -21,8 +21,9 @@ from tomography_session_browser.presentation.tomogram_review_state import Tomogr
 from tomography_session_browser.presentation.tomogram_versions import SharedGeometry, review_versions, share_geometry
 from tomography_session_browser.services.settings_service import Settings
 from tomography_session_browser.services.volume.models import RenderResult
-from tomography_session_browser.services.volume.render import calibrated_spacing
+from tomography_session_browser.services.volume.render import calibrated_spacing, plane_geometry, plane_spacing
 from tomography_session_browser.ui.tomograms.canvas import VolumeCanvas
+from tomography_session_browser.ui.viewer.list_chrome import ListBand
 from tomography_session_browser.ui.tomograms.stage import VolumeStage
 from tomography_session_browser.ui.tomograms.stage_transition import StageTransition
 from tomography_session_browser.ui.tomograms.layout_controls import (CoordinateReadout, PlaneReadout, IndicatorButton, ToolGroup,
@@ -32,7 +33,6 @@ from tomography_session_browser.ui.tomograms.oblique_controls import ObliqueCont
 from tomography_session_browser.ui.tomograms.persistence import ReviewPersistence
 from tomography_session_browser.ui.tomograms.history import CaptureHistory
 from tomography_session_browser.ui.tomograms.history_loading import HistoryJob
-from tomography_session_browser.services.volume.render import plane_geometry, plane_spacing
 from tomography_session_browser.presentation import tomogram_geometry as geometry
 from tomography_session_browser.ui.tomograms.playback import Playback
 from tomography_session_browser.ui.tomograms.recipes import ImageRecipes
@@ -52,7 +52,8 @@ FILM_IN_BAND_WIDTH = 470
 #: How long the camera shows its check after a snapshot is saved.
 SAVED_CHECK_MS = 1500
 from tomography_session_browser.ui.tomograms.contact_sheet import ContactSheetExport
-from tomography_session_browser.ui.tomograms.commands import install_commands, version_tooltip
+from tomography_session_browser.ui.shortcut_text import with_key
+from tomography_session_browser.ui.tomograms.commands import KEYS, image_tooltip, install_commands, play_tooltip, snapshot_tooltip, version_tooltip
 from tomography_session_browser.ui.tomograms.image_settings import ImageSettings
 from tomography_session_browser.ui.tomograms.rendering import VolumeRendering, RenderJob
 from tomography_session_browser.ui.tomograms.review_list import TomogramList
@@ -67,6 +68,7 @@ from tomography_session_browser.ui.tomograms.focus_layout import FocusLayout
 from tomography_session_browser.ui.tomograms.plane_slider import PlaneSlider
 from tomography_session_browser.ui.tomograms.tags.owner import TagOwner
 from tomography_session_browser.ui.tomograms.movie.owner import MovieExport
+from tomography_session_browser.ui.viewer.list_chrome import mount_in_slot
 
 
 class TomogramTab(QWidget):
@@ -93,8 +95,9 @@ class TomogramTab(QWidget):
     focus_refit_requested = Signal()
     all_tomograms_requested = Signal()
     scope_changed = Signal()
+    list_wanted_changed = Signal()  # The work area shows or hides the list column (D1).
 
-    def __init__(self, *, settings: Settings, save_settings: Callable[[Settings], None],
+    def __init__(self, *, list_slot: QWidget, settings: Settings, save_settings: Callable[[Settings], None],
                  protected_roots: Callable[[], tuple[Path, ...]],
                  review_state: TomogramReviewState | None = None,
                  navigation_actions_for: Callable[[str], list[ViewerNavigationAction]] | None = None,
@@ -111,13 +114,14 @@ class TomogramTab(QWidget):
         self.initialised = False
         self.view_memory: OrderedDict[tuple[str, str], TomogramViewState] = OrderedDict()
         self.last_versions: OrderedDict[str, str] = OrderedDict()
-        self.review_list = TomogramList(self)
+        self.list_slot = list_slot  # Its slot of the work area's list column (D1).
+        self.review_list = TomogramList(list_slot)
         self.stage = VolumeStage(self)
         self.title = ElidedLabel("No tomogram selected", mode=Qt.TextElideMode.ElideMiddle, parent=self)
         self.title.setObjectName("viewerTitle")
         self.snapshot_button = QPushButton("Snapshot", self)
         self.snapshot_button.setObjectName("tomogramSnapshot")
-        self.folder_button = QPushButton("Change folder…", self)
+        self.folder_button = QPushButton("Change folder", self)
         self.image_settings = ImageSettings(self)
         self.image_settings.hide()
         self.image_button = IndicatorButton("Image", self)
@@ -155,11 +159,10 @@ class TomogramTab(QWidget):
         outer.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         outer.setContentsMargins(SPACE_S, SPACE_S, SPACE_S, SPACE_S)
         outer.setSpacing(SPACE_S)
-        # The viewer column holds the title, version and stage; the list beside
-        # it runs the full height, as on the reviewed layout.
+        # The viewer column holds the title, version and stage, and fills the page.
         self.canvas_column = QWidget(self)
         canvas_layout = self.canvas_layout = QVBoxLayout(self.canvas_column)
-        canvas_layout.setContentsMargins(0, 0, SPACE_S, 0)
+        canvas_layout.setContentsMargins(0, 0, 0, 0)
         canvas_layout.setSpacing(SPACE_S)
         self.title_band = QWidget(self.canvas_column)
         title_row = self.title_row = QHBoxLayout(self.title_band)
@@ -192,17 +195,7 @@ class TomogramTab(QWidget):
         frame_layout.addWidget(self.canvas_toolbar)
         frame_layout.addWidget(self.stage, 1)
         canvas_layout.addWidget(self.stage_frame, 1)
-        self.splitter = QSplitter(self)
-        self.splitter.setObjectName("tomogramSplitter")  # A hairline with a wider drag area.
-        self.splitter.setHandleWidth(7)
-        self.splitter.setChildrenCollapsible(False)
-        self.splitter.addWidget(self.canvas_column)
-        self.splitter.addWidget(self.review_list)
-        self.splitter.setStretchFactor(0, 1)
-        self.splitter.setStretchFactor(1, 0)
-        self.splitter.setSizes((800, 296))
-        self.splitter.splitterMoved.connect(lambda *_args: self.refresh_adaptive())
-        outer.addWidget(self.splitter, 1)
+        outer.addWidget(self.canvas_column, 1)
         self.playback = Playback(self)
         self.movie = MovieExport(self)
         self.recipes = ImageRecipes(self)
@@ -215,6 +208,7 @@ class TomogramTab(QWidget):
         plane_band = QWidget(self)
         self.plane_band = plane_band
         plane_band.setObjectName("tomogramPlaneBand")
+        plane_band.setProperty("canvasBand", True)
         plane_band.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         band_layout = QVBoxLayout(plane_band)
         band_layout.setContentsMargins(0, 0, 0, 0)
@@ -248,8 +242,7 @@ class TomogramTab(QWidget):
         self.empty_area = EmptyArea(self)
         self.focus_layout = FocusLayout(self)
         self.tags = TagOwner(self, tag_projects)
-        self.splitter.addWidget(self.tags.column)
-        self.splitter.setSizes((800, 296))
+        mount_in_slot(list_slot, self.tags.column)
         self.status.tag_save.clicked.connect(self.tags.show_recovery)
         self.linked_header.changed.connect(self.refresh_adaptive)
         self.workers = TomogramWorkers((self.residency.pool, self.image_settings.next_file.pool, self.prefetch.pool,
@@ -279,10 +272,10 @@ class TomogramTab(QWidget):
         self.image_button.toggled.connect(self.image_settings_requested)
         self.image_button.toggled.connect(self.update_commands)
         self.image_button.toggled.connect(lambda _checked: self.focus_refit_requested.emit())
-        self.snapshot_button.setToolTip("Save the view as an image (Ctrl+S)")
-        self.fit_button.setToolTip("Show the full plane (F)")
-        self.folder_button.setToolTip("Select the folder for snapshots (Ctrl+Shift+S)")
-        self.image_button.setToolTip("Show or hide Image settings (I)")
+        self.snapshot_button.setToolTip(snapshot_tooltip())
+        self.fit_button.setToolTip(with_key("Show the full plane", KEYS["tomograms.fit"]))
+        self.folder_button.setToolTip(with_key("Select the folder for snapshots", KEYS["tomograms.snapshot-folder"]))
+        self.image_button.setToolTip(image_tooltip(""))
         self.commands = install_commands(self)
         self.versions.setToolTip(version_tooltip())
         self.versions.segments.setToolTip(version_tooltip())
@@ -343,6 +336,25 @@ class TomogramTab(QWidget):
     def list_column(self) -> QWidget:
         return self.tags.column
 
+    def list_wanted(self) -> bool:
+        return self.tags.column.wanted
+
+    def list_empty(self) -> bool:
+        """No tomograms to list: the tabs stretch to the page's edge."""
+
+        return self.tags.column.empty
+
+    def set_list_band(self, band: ListBand) -> None:
+        """The work area's header rows: the list's heading and segments line up with them."""
+
+        self.review_list.set_band(band)
+
+    def key_regions(self) -> tuple[QWidget, ...]:
+        return (self, self.list_column(), self.image_settings)  # Where this tab's keys work.
+
+    def set_page_inset(self, inset: int) -> None:
+        self.outer.setContentsMargins(inset, inset, inset, inset)  # One page inset (Q5).
+
     def capture_view_state(self) -> TomogramViewState:
         return replace(self.state, query=self.query(), segment=self.review_list.segment_key(),
                        sort=self.review_list.sort.currentText())
@@ -390,7 +402,7 @@ class TomogramTab(QWidget):
             listing = self.review_list
             filters, membership = arrival.list_state(frozenset(listing.rows), population_scope)
             listing.restore_arrival_filters(filters, membership)
-            self.arrival_filters_cleared = arrival.parent_key is not None and arrival.row_key not in listing.ordered_keys
+            self.arrival_filters_cleared = arrival.history_index is None and arrival.row_key not in listing.ordered_keys
             if self.arrival_filters_cleared:
                 listing.clear_filters()
             self.select_key(arrival.row_key, restore=arrival.view, captured=arrival.view is not None)
@@ -567,7 +579,7 @@ class TomogramTab(QWidget):
         usable = self.slider.isEnabled() and self.volume() is not None
         playable = usable and self.slider.maximum() > 0
         self.playback.button.setEnabled(playable or self.playback.timer.isActive())
-        self.playback.button.setToolTip("Play or pause the planes (Space)" if playable or self.playback.timer.isActive()
+        self.playback.button.setToolTip(play_tooltip() if playable or self.playback.timer.isActive()
             else ("This axis has only one plane" if usable else "Select a tomogram to play its planes"))
         self.update_capture_command()
         self.movie.refresh()
@@ -584,8 +596,7 @@ class TomogramTab(QWidget):
         if self.state.highpass:
             filters.append(f"highpass {self.state.highpass:g} Fourier px")
         self.image_button.set_indicated(bool(filters) and not self.image_button.isChecked())
-        self.image_button.setToolTip("Show or hide Image settings (I)" + (
-            f". Filters on: {', '.join(filters)} (G stops them)." if filters else ""))
+        self.image_button.setToolTip(image_tooltip(', '.join(filters)))
         self.image_button.setAccessibleDescription(f"Filters on: {', '.join(filters)}" if filters else "")
 
     def update_capture_command(self) -> None:
@@ -595,7 +606,7 @@ class TomogramTab(QWidget):
         except ValueError as exc:
             reason = str(exc)
         self.snapshot_button.setEnabled(self.slider.isEnabled() and self.volume() is not None and not reason)
-        self.snapshot_button.setToolTip(reason or "Save the view as an image (Ctrl+S)")
+        self.snapshot_button.setToolTip(reason or snapshot_tooltip())
 
     def step_tomogram(self, delta: int) -> None:
         keys = self.review_list.ordered_keys
@@ -787,7 +798,7 @@ class TomogramTab(QWidget):
 
     def refresh_adaptive(self) -> None:
         self.focus_layout.refresh()
-        self.linked_header.adapt(self.canvas_column.width() - SPACE_S, short=self.height() < 560, allowed=not self.focus_button.isChecked())
+        self.linked_header.adapt(short=self.height() < 560, allowed=not self.focus_button.isChecked())
         # A narrow viewer keeps every control: labels give way before the row wraps.
         self.canvas_toolbar.compact(self)
         self.place_band()

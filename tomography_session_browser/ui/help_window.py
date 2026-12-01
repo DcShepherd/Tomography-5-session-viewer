@@ -3,7 +3,7 @@ from html import escape
 from urllib.parse import quote, unquote
 
 from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QImage, QKeySequence, QPainter, QTextDocument
+from PySide6.QtGui import QAction, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QTextDocument
 from PySide6.QtWidgets import QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPushButton, QTextBrowser, QVBoxLayout, QWidget
 
 import tomography_session_browser
@@ -16,6 +16,54 @@ from tomography_session_browser.presentation.help_pages import help_sections
 from tomography_session_browser.presentation.tab_keys import TabKey, VIEWER_TAB_KEYS
 from tomography_session_browser.ui.list_decorations import PROJECT_BADGE_SIZE, paint_project_badge
 from tomography_session_browser.ui.theme import current_palette
+from tomography_session_browser.ui.widgets.field import style_field
+
+
+#: Help prose stops at about 70 characters a line (polish batch 9, A8, C8).
+PROSE_CHARACTERS = 70
+#: The key column of a binding row: a chord such as "Ctrl+Shift+Left" fits on one line.
+KEY_COLUMN_WIDTH = 132
+
+
+class HelpDocument(QTextBrowser):
+    """Help's text, wrapped at ``PROSE_CHARACTERS`` of body text, or the view's width if narrower."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setLineWrapMode(QTextBrowser.LineWrapMode.FixedPixelWidth)
+        self.fit_measure()
+
+    def measure(self) -> int:
+        """The text width, margins included, of ``PROSE_CHARACTERS`` average body characters."""
+
+        font = QFont(self.font())
+        font.setPointSize(TYPE_BODY)
+        margin = round(self.document().documentMargin())
+        return QFontMetrics(font).averageCharWidth() * PROSE_CHARACTERS + 2 * margin
+
+    def fit_measure(self) -> None:
+        width = max(1, min(self.measure(), self.viewport().width()))
+        if self.lineWrapColumnOrWidth() != width:
+            self.setLineWrapColumnOrWidth(width)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt signature
+        super().resizeEvent(event)
+        self.fit_measure()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt signature
+        super().showEvent(event)
+        self.fit_measure()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt signature
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self.fit_measure()
+
+
+def scope_label(binding: HelpBinding) -> str:
+    """Where a binding works: its context and the tabs it applies to."""
+
+    return f"{binding.context} · {eligibility_label(binding.tabs)}"
 
 
 def eligibility_label(tabs: frozenset[TabKey]) -> str:
@@ -42,13 +90,11 @@ class HelpWindow(QDialog):
         root.setSpacing(SPACE_M)
         search_row = QHBoxLayout()
         self.search = QLineEdit(self)
-        self.search.setPlaceholderText("Search all Help pages…")
+        self.search.setPlaceholderText("Search all Help pages")
         self.search.setAccessibleName("Search Help")
-        self.clear_search = QPushButton("Clear search", self)
-        self.clear_search.setAutoDefault(False)
-        self.clear_search.clicked.connect(self.clear_query)
+        # The field's own clear button clears it: no second "Clear search" button (polish batch 9).
+        style_field(self.search, search=True)
         search_row.addWidget(self.search, 1)
-        search_row.addWidget(self.clear_search)
         root.addLayout(search_row)
         body = QHBoxLayout()
         body.setSpacing(SPACE_M)
@@ -79,7 +125,7 @@ class HelpWindow(QDialog):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             intro_layout.addWidget(label)
-        self.load_button = QPushButton("Load sessions…", self)
+        self.load_button = QPushButton("Load sessions", self)
         self.load_button.setObjectName("primaryButton")
         self.load_button.setAutoDefault(False)
         if load_action is None:
@@ -100,7 +146,7 @@ class HelpWindow(QDialog):
         load_row.addStretch(1)
         intro_layout.addLayout(load_row)
         column.addWidget(self.start_intro)
-        self.browser = QTextBrowser(self)
+        self.browser = HelpDocument(self)
         self.browser.setObjectName("helpDocument")
         self.browser.setAccessibleName("Help content")
         self.browser.setFrameShape(QFrame.Shape.NoFrame)
@@ -156,10 +202,6 @@ class HelpWindow(QDialog):
                 self.search.clear()
             self.render()
 
-    def clear_query(self) -> None:
-        self.search.clear()
-        self.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
-
     def changeEvent(self, event) -> None:  # noqa: N802 - QWidget facade
         super().changeEvent(event)
         if self.ready and event.type() in (QEvent.Type.StyleChange, QEvent.Type.PaletteChange, QEvent.Type.FontChange):
@@ -186,7 +228,6 @@ class HelpWindow(QDialog):
             return
         palette = current_palette()
         query = self.search.text().strip()
-        self.clear_search.setVisible(bool(query))
         self.tab_chooser.setVisible(not query and self.page == HelpPage.KEYBOARD)
         self.start_intro.setVisible(not query and self.page == HelpPage.START)
         self.browser.document().setDefaultStyleSheet(f"""
@@ -198,7 +239,8 @@ class HelpWindow(QDialog):
             .context {{ color: {palette.text_muted}; font-size: {TYPE_CAPTION}pt; }}
             .key {{ font-family: '{MONO_FONT_NAME}'; background-color: {palette.surface_hi};
                     color: {palette.text_strong}; border: 1px solid {palette.border}; padding: 4px; }}
-            .binding {{ border-bottom: 1px solid {palette.border}; padding: 8px 0; }}
+            .scope {{ color: {palette.text_muted}; font-size: {TYPE_CAPTION}pt; font-weight: 600;
+                      margin-top: 12px; margin-bottom: 2px; }}
         """)
         chunks = []
         if query:
@@ -206,7 +248,7 @@ class HelpWindow(QDialog):
             hits = search_help(query, self.sections, self.bindings)
             chunks.append(f"<h1>{escape(count_phrase(len(hits), 'Help result')) if hits else 'No Help results'}</h1>")
             if not hits:
-                chunks.append("<p>Try different words, or use Clear search.</p>")
+                chunks.append("<p>Try different words, or clear the search field.</p>")
             for hit in hits:
                 link = f"help://{hit.page.value}/{quote(hit.section_id, safe='')}"
                 context = hit.context
@@ -230,11 +272,18 @@ class HelpWindow(QDialog):
                     relevant = [binding for binding in rows if binding.kind == kind]
                     if relevant:
                         chunks.append(f"<h2>{heading}</h2>")
+                    # One line a key (key, name), grouped under where it works (H15).
+                    groups: dict[str, list[HelpBinding]] = {}
                     for binding in relevant:
-                        keys = "<td> / </td>".join(f'<td class="key">{escape(token)}</td>' for token in binding.tokens)
-                        chunks.append(f'<a name="{escape(binding.identity)}"></a><table cellspacing="3"><tr>{keys}</tr></table>'
-                            f'<p class="binding"><b>{escape(binding.description)}</b><br>'
-                            f'<span class="context">{escape(binding.context)} · {escape(eligibility_label(binding.tabs))}</span></p>')
+                        groups.setdefault(scope_label(binding), []).append(binding)
+                    for scope, members in groups.items():
+                        chunks.append(f'<p class="scope">{escape(scope.upper())}</p>'
+                                      '<table width="100%" cellspacing="0" cellpadding="3">')
+                        for binding in members:
+                            keys = " / ".join(f'<span class="key">&nbsp;{escape(token)}&nbsp;</span>' for token in binding.tokens)
+                            chunks.append(f'<tr><td width="{KEY_COLUMN_WIDTH}"><a name="{escape(binding.identity)}"></a>{keys}</td>'
+                                          f'<td>{escape(binding.description)}</td></tr>')
+                        chunks.append("</table>")
         self.browser.setHtml("".join(chunks))
         self.badge_resources()
 

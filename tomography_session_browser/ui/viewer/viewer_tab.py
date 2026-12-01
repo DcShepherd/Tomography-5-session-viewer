@@ -19,6 +19,7 @@ from tomography_session_browser.ui.viewer.preview_view import ImagePreviewView
 from tomography_session_browser.ui.viewer.canvas_controls import CanvasControls
 from tomography_session_browser.ui.viewer.export import ViewerExport
 from tomography_session_browser.ui.viewer.frame_scrubber import FrameScrubber
+from tomography_session_browser.ui.viewer.list_chrome import ListBand
 from tomography_session_browser.ui.viewer.list_pane import ViewerListPane
 from tomography_session_browser.ui.viewer.mrc_loading import PreviewLoader
 from tomography_session_browser.ui.viewer.overlay_panel import OverlayPanel
@@ -44,16 +45,23 @@ class ViewerTab(QWidget):
 
     header_title_changed = Signal(str)
 
+    #: The list's rows were replaced (a new scope, a load, Refresh) or its
+    #: collapse changed: the stacked Context's placement is decided again
+    #: (D9 V4). Filter typing and segment clicks only hide rows, so they never emit.
+    rows_replaced = Signal()
+
+    #: list_wanted() changed: the work area shows or hides the list column (D1).
+    list_wanted_changed = Signal()
+
     def __init__(
         self,
         empty_text: str,
         *,
+        list_slot: QWidget,
         entity_icon: str | None = None,
-        show_list: bool = True,
         show_tilt_controls: bool = False,
         on_item_selected: Callable[[Any], None] | None = None,
         on_frame_changed: Callable[[Any, int | None, int], None] | None = None,
-        tilt_angle_for: Callable[[Any, int], str | None] | None = None,
         markers_for: Callable[[Any], list[ImageMarker]] | None = None,
         on_marker_selected: Callable[[ImageMarker], None] | None = None,
         on_marker_opened: Callable[[ImageMarker], None] | None = None,
@@ -102,7 +110,7 @@ class ViewerTab(QWidget):
             export=ViewerExport(self, loader=loader, overlays=overlays, protected_roots=protected_roots),
             frame_scrubber=FrameScrubber(
                 self, loader=loader, selection=selection, on_frame_changed=on_frame_changed,
-                tilt_angle_for=tilt_angle_for, show_tilt_controls=show_tilt_controls,
+                show_tilt_controls=show_tilt_controls,
             ),
             list_pane=pane,
             mrc_loading=loader,
@@ -118,7 +126,7 @@ class ViewerTab(QWidget):
         self.parts.mrc_loading.mrc_signals.raster_loaded.connect(self._raster_loaded)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setContentsMargins(SPACE_S, SPACE_S, SPACE_S, SPACE_S)
         layout.setSpacing(SPACE_S)
         self.viewer = ImagePreviewView(self)
         self.viewer.set_atlas_lod_enabled(atlas_lod)
@@ -142,25 +150,31 @@ class ViewerTab(QWidget):
         self.parts.viewer_header.create_linked_strip(header)
         self.parts.canvas_controls.connect_controls()
         self.parts.outside_close.follow_controls()
-        self.parts.list_pane.create_widgets(show_list, status_segments)
-        status_policy = self.status.sizePolicy()
-        status_policy.setRetainSizeWhenHidden(show_tilt_controls)
-        self.status.setSizePolicy(status_policy)
+        # The list is built in its slot of the shared list column (D1), beside the page.
+        self.list_slot = list_slot
+        self.parts.list_pane.create_widgets(list_slot, status_segments)
         viewer_panel = self.parts.canvas_controls.create_canvas(zoom_label_width, atlas_lod, show_tilt_controls)
-        splitter = self.parts.list_pane.create_splitter(viewer_panel, show_list)
+        self.parts.list_pane.create_list_column(viewer_panel)
         header.addLayout(controls)
         layout.addLayout(header)
         layout.addWidget(self.parts.viewer_header.linked_strip)
         layout.addWidget(self.parts.viewer_header.exposure_chooser)
         layout.addWidget(self.parts.viewer_header.linked_reason)
         layout.addWidget(self.parts.list_pane.compact_row)
-        layout.addWidget(splitter, stretch=1)
-        layout.addWidget(self.status)
+        layout.addWidget(viewer_panel, stretch=1)
+        if not show_tilt_controls:
+            layout.addWidget(self.status)  # A tilt series says it in the band under its image.
+        else:
+            self.parts.frame_scrubber.install_frame_shortcuts(self.key_regions())
+        # The page, then its list column (D1).
         focus_order = [
-            self.list, *self.parts.viewer_header.navigation_buttons.values(),
+            *self.parts.viewer_header.navigation_buttons.values(),
             self.parts.viewer_header.navigation_menu_button, self.viewer,
             self.overlay_button, self.export_image_button, self.zoom_in_button,
-            self.zoom_out_button, self.fit_button,
+            self.zoom_out_button, self.fit_button, self.parts.list_pane.list_toggle,
+            # The segments sit above the filter, so Tab reaches them first (polish batch 10, J1).
+            *self.parts.list_pane.filter_bar.segment_buttons(),
+            self.parts.list_pane.filter_bar.box, self.list,
         ]
         for before, after in zip(focus_order, focus_order[1:]):
             QWidget.setTabOrder(before, after)
@@ -196,6 +210,7 @@ class ViewerTab(QWidget):
         return self.parts.tab_selection.set_atlas_overlay(state)
 
     def refresh_theme(self) -> None:
+        self.parts.list_pane.filter_bar.refresh_theme()
         return self.parts.canvas_controls.refresh_theme()
 
     def selected_marker_id(self) -> str | None:
@@ -239,7 +254,7 @@ class ViewerTab(QWidget):
         sources_for: Callable[[Any], PreviewSources],
         *,
         markers_for: Callable[[Any], list[ImageMarker]] | None = None,
-        item_status_for: Callable[[Any], ItemListStatus] | None = None,
+        item_status_for: Callable[[Any], ItemListStatus | None] | None = None,
         prepared_sources: dict[str, PreviewSources] | None = None,
     ) -> None:
         return self.parts.list_pane.refresh_providers(sources_for, markers_for=markers_for, item_status_for=item_status_for, prepared_sources=prepared_sources)
@@ -285,6 +300,32 @@ class ViewerTab(QWidget):
     def list_column(self) -> QWidget:
         return self.parts.list_pane.list_panel
 
+    def list_wanted(self) -> bool:
+        """Whether the list column should show for this tab (list_presence)."""
+
+        return self.parts.list_pane.wanted
+
+    def list_empty(self) -> bool:
+        """Nothing to list and no filter: the tabs stretch to the page's edge."""
+
+        return self.parts.list_pane.empty
+
+    def set_list_band(self, band: ListBand) -> None:
+        """The work area's header rows: the list's heading and segments line up with them."""
+
+        self.parts.list_pane.set_band(band)
+
+    def key_regions(self) -> tuple[QWidget, ...]:
+        """Where this tab's keys work: the page and its list column (list column D1)."""
+
+        return (self, self.list_column())
+
+    def set_page_inset(self, inset: int) -> None:
+        """The inset the work area gives every page (Q5: ``work_area.page_inset``)."""
+
+        self.layout().setContentsMargins(inset, inset, inset, inset)
+        self.parts.viewer_header.fit_header()
+
     def install_prepared(
         self, payload: PreparedViewerTab, *,
         label_for: Callable[[Any], str],
@@ -303,7 +344,7 @@ class ViewerTab(QWidget):
         label_for: Callable[[Any], str],
         *,
         markers_for: Callable[[Any], list[ImageMarker]] | None = None,
-        item_status_for: Callable[[Any], ItemListStatus] | None = None,
+        item_status_for: Callable[[Any], ItemListStatus | None] | None = None,
         prepared_sources: dict[str, PreviewSources] | None = None,
         auto_load_preview: bool = True,
         restore_state: ViewerViewState | None = None,
@@ -326,21 +367,11 @@ class ViewerTab(QWidget):
     def _raster_loaded(self, request, preview) -> None:
         self.parts.mrc_loading.raster_loaded(request, preview)
 
-    def _mrc_loaded(
-        self,
-        request_id: int,
-        path: Path,
-        slice_index: int,
-        image: QImage,
-        slice_count: int,
-        warnings: list[str],
-        estimated_bytes: int,
-        source_max: int = 0,
-    ) -> None:
-        return self.parts.mrc_loading.mrc_loaded(request_id, path, slice_index, image, slice_count, warnings, estimated_bytes, source_max)
+    def _mrc_loaded(self, request, preview) -> None:
+        self.parts.mrc_loading.mrc_loaded(request, preview)
 
-    def _mrc_failed(self, request_id: int, path: Path, slice_index: int, slice_count: int, warnings: list[str]) -> None:
-        return self.parts.mrc_loading.mrc_failed(request_id, path, slice_index, slice_count, warnings)
+    def _mrc_failed(self, request, preview) -> None:
+        self.parts.mrc_loading.mrc_failed(request, preview)
 
     def select_marker(self, marker_id: str | None, *, arrive: bool = False, frame: bool = False) -> None:
         return self.parts.tab_selection.select_marker(marker_id, arrive=arrive, frame=frame)
@@ -352,7 +383,6 @@ class ViewerTab(QWidget):
         if not self._constructed:
             return super().resizeEvent(event)
         super().resizeEvent(event)
-        self.parts.list_pane.fit_list_minimum()
         self.parts.overlay_panel.constrain_overlay_panel()
         self.parts.viewer_header.fit_header()
 

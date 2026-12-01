@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QButtonGroup, QCheckBox, QLabel, QVBoxLayout, QWid
 from tomography_session_browser.domain.markers import ImageMarker, MarkerType
 from tomography_session_browser.ui.motion import SectionReveal, live_section_reveal, motion_enabled, settle_layouts
 from tomography_session_browser.presentation.design_tokens import RADIUS_CARD, SPACE_S, SPACE_XS
-from tomography_session_browser.ui.viewer.constants import ATLAS_LOD_DEFAULTS, MARKER_TYPE_LABELS, FLOATING_CONTROL_BOTTOM_INSET_PX, FLOATING_CONTROL_INSET_PX, OVERLAY_SECTIONS
+from tomography_session_browser.ui.viewer.constants import ATLAS_LOD_DEFAULTS, MARKER_TYPE_LABELS, FLOATING_CONTROL_BOTTOM_INSET_PX, FLOATING_CONTROL_INSET_PX, NAME_TAGS, OVERLAY_SECTIONS, RING_ONLY_KEYS
 from tomography_session_browser.ui.viewer.models import OverlayControl
 from tomography_session_browser.ui.viewer.overlay_controls import OverlayBodyScroll, OverlayControlRow, OverlayPresetRow, control_shown
 from tomography_session_browser.ui.viewer.overlay_preferences import (
@@ -118,14 +118,18 @@ class OverlayPanel:
 
     @staticmethod
     def shown_sections(show_marker_controls: bool, atlas_lod: bool) -> list[tuple[str, list[OverlayControl]]]:
-        """The table's rows this tab offers: the Atlas options only on the Atlas tab."""
+        """The table's rows this tab offers: the Atlas options only on the Atlas tab, ring-only rows everywhere else."""
 
         sections = []
         for section in OVERLAY_SECTIONS:
             controls = [
                 control
                 for control in section.controls
-                if (atlas_lod if all(key in ATLAS_LOD_DEFAULTS for key in control.toggles) else show_marker_controls)
+                if (
+                    atlas_lod if all(key in ATLAS_LOD_DEFAULTS for key in control.toggles)
+                    else show_marker_controls and not atlas_lod if all(key in RING_ONLY_KEYS for key in control.toggles)
+                    else show_marker_controls
+                )
             ]
             if controls:
                 sections.append((section.title, controls))
@@ -424,6 +428,8 @@ class OverlayPanel:
             return "Camera dimensions are unavailable for this item"
         if marker_type == MarkerType.BATCH_LABEL:
             return "Batch labels are unavailable for this item"
+        if marker_type == NAME_TAGS:
+            return "This item has no named batch positions"
         return "Unavailable because beam diameter metadata is missing"
 
     def effective_marker_type_visible(self, marker_type: str) -> bool:
@@ -479,7 +485,7 @@ class OverlayPanel:
         return max(room, PANEL_ROOM_MIN_PX)
 
     def fit_to_room(self) -> None:
-        """Bound the panel's height by its room (after a resize or a zoom moved the zoom stack).
+        """Bound the panel's height by its room (after a resize moved the zoom stack).
 
         Also while the panel is closed, so it opens at its final width (the
         scroll bar's room is decided before it shows, not after).

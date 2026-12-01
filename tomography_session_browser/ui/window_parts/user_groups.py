@@ -33,7 +33,7 @@ class UserGroupActions:
     def heading_menu(self, menu: QMenu, item: QTreeWidgetItem) -> dict[QAction, Callable[[], None]]:
         group = user_group_for_row(item)
         assert group is not None
-        return {menu.addAction("Rename group..."): lambda: self.rename(group.key, group.name),
+        return {menu.addAction("Rename group"): lambda: self.rename(group.key, group.name),
                 menu.addAction("Ungroup"): lambda: self.edit(ungrouped(self.state.review.user_groups, group.key))}
 
     def leading_items(self, menu: QMenu, item: QTreeWidgetItem) -> dict[QAction, Callable[[], None]]:
@@ -42,7 +42,7 @@ class UserGroupActions:
         if not item.data(0, MARK_ROLE):
             return {}
         marked = self.parts.project_panel.tree.marked_items()
-        action = menu.addAction(f"Group {count_phrase(len(marked), 'marked row')}...")
+        action = menu.addAction(f"Group {count_phrase(len(marked), 'marked row')}")
         menu.addSeparator()
         return {action: self.group_marked}
 

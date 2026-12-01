@@ -11,6 +11,8 @@ One rule decides each tab's entries:
 * **Overviews, Search maps, Batch positions, Tilt series** are grouped by the
   sample that lists them, with a header per sample, **only when the list spans
   more than one sample** (D27, D31);
+* **Tilt stacks of a project** follow the session rows of their tab, with a
+  header per project folder, always: their rows have no status to say what they are;
 * **Search tiles** are grouped by batch position, always: the header names the
   batch and its search map and counts its exposures (D23, D31);
 * **Tilt series** also take a divider between batches inside a sample, labelled
@@ -29,6 +31,7 @@ from typing import Any
 
 from tomography_session_browser.domain.identity import entity_key_text
 from tomography_session_browser.domain.models import BatchPosition, SearchTile, TiltSeries
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.presentation.tab_keys import TabKey
 from tomography_session_browser.services.item_status import ItemListStatus
 
@@ -36,6 +39,8 @@ from tomography_session_browser.services.item_status import ItemListStatus
 INFERRED_GROUP_SUFFIX = "inferred group, no batch record"
 #: The header of search tiles that no batch position accounts for.
 NO_BATCH_LABEL = "No linked batch position"
+#: Before a project folder's name in a list that holds session rows too.
+PROJECT_STACKS_LABEL = "Project stacks"
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,21 +120,25 @@ def sample_grouped(
     failed: frozenset[str],
     *,
     runs_of: Callable[[list[Any]], list[Entry]] | None = None,
+    headed: bool = False,
+    prefix: str = "",
 ) -> GroupedItems:
-    """Group by sample when the list spans more than one; else leave it flat.
+    """Group by sample when the list spans more than one, or ``headed``; else leave it flat.
+
+    ``prefix`` stands before each header's label.
 
     ``runs_of`` turns one sample's objects into entries (item entries with
     dividers between them); by default each object is one item entry.
     """
 
     groups = _by_sample(items, owner_of)
-    headed = len(groups) > 1
+    headed = headed or len(groups) > 1
     ordered: list[Any] = []
     entries: list[Entry] = []
     for label, members in groups:
         if headed:
             members_failed = sum(1 for value in members if entity_key_text(value) in failed)
-            entries.append(GroupHeader(label, len(members), members_failed))
+            entries.append(GroupHeader(f"{prefix} · {label}" if prefix else label, len(members), members_failed))
         ordered.extend(members)
         entries.extend(runs_of(members) if runs_of is not None else [ItemEntry(entity_key_text(v)) for v in members])
     return GroupedItems(ordered, tuple(entries))
@@ -225,6 +234,7 @@ def entries_for_tab(
     statuses: Mapping[str, ItemListStatus],
     batches: Sequence[BatchPosition] = (),
     inferred_labels: Mapping[str, str] | None = None,
+    stacks_label: str = "",
 ) -> GroupedItems:
     """The one rule per tab (see the module docstring)."""
 
@@ -233,6 +243,10 @@ def entries_for_tab(
     if label in (TabKey.OVERVIEW, TabKey.SEARCH_MAP, TabKey.BATCH_POSITION):
         return sample_grouped(items, owner_of, failed_keys(statuses))
     if label == TabKey.TILT_SERIES:
-        runs = tilt_series_runs(batch_of_tilt(batches, list(items)), inferred_labels or {})
-        return sample_grouped(items, owner_of, failed_keys(statuses), runs_of=runs)
+        series = [value for value in items if isinstance(value, TiltSeries)]
+        stacks = [value for value in items if isinstance(value, ProjectStack)]
+        runs = tilt_series_runs(batch_of_tilt(batches, series), inferred_labels or {})
+        listed = sample_grouped(series, owner_of, failed_keys(statuses), runs_of=runs, headed=bool(stacks))
+        projects = sample_grouped(stacks, owner_of, frozenset(), headed=True, prefix=stacks_label)
+        return GroupedItems([*listed.items, *projects.items], (*listed.entries, *projects.entries))
     return flat(items)

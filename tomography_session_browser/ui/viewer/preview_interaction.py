@@ -1,14 +1,15 @@
 """Preview interaction for the image viewer."""
 from __future__ import annotations
 from collections.abc import Callable, Iterable
-from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QKeyEvent, QMouseEvent
+from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
+from PySide6.QtGui import QGuiApplication, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QFrame
-from tomography_session_browser.domain.markers import ImageMarker, MarkerType
+from tomography_session_browser.domain.markers import BATCH_GLYPH_ROLES, ImageMarker, MarkerType
 from tomography_session_browser.services.marker_clustering import MAX_ATLAS_ZOOM
 from tomography_session_browser.services.navigation.exposures import markers_for_batch
 from tomography_session_browser.presentation.design_tokens import CANVAS_CHROME
 from tomography_session_browser.ui.viewer.atlas_lod_items import AtlasClusterPopup
+from tomography_session_browser.ui.viewer.marker_goo import glyph_holds
 from tomography_session_browser.ui.viewer.marker_paint import marker_scene_geometry
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
@@ -38,6 +39,20 @@ class PreviewInteraction:
         self.cluster_popup_connector: QFrame | None = None
         #: The scroll position when a pan began, to tell a drag from a click.
         self.press_scroll: tuple[int, int] | None = None
+        #: A click on a pan-through overlay clears the selection only when no
+        #: double-click follows it. The first press of the double-click that
+        #: opens a search-map tile used to clear it, toast and all, and every
+        #: pan across the tiles lost the selected exposure.
+        self.overlay_clear_pending = False
+        #: The logical image the waiting clear was clicked on.
+        self.overlay_clear_image_key: object | None = None
+        self.overlay_clear_timer = QTimer(view)
+        self.overlay_clear_timer.setSingleShot(True)
+        self.overlay_clear_timer.timeout.connect(self.run_overlay_clear)
+        #: The last left press zoomed into a cluster or opened its popup. The
+        #: double-click that follows is the same gesture: looked up again, it
+        #: found whatever the zoom had put under the pointer and opened it.
+        self.press_activated_cluster = False
 
     def set_marker_selected_callback(self, callback: Callable[[ImageMarker], None]) -> None:
         self.marker_selected = callback
@@ -52,11 +67,50 @@ class PreviewInteraction:
             self.keyboard_marker_id = None
         self.exposure_highlights.intersection_update(marker_ids)
 
+    def clusters_redrawn(self, drawn_before: set[str], drawn_now: set[str]) -> None:
+        """The zoom regrouped the clusters: a cursor on one no longer drawn goes with it.
+
+        A cluster's id names its members, so a regrouped cluster is another
+        one: Enter must not open it in place of the one the reviewer chose.
+        """
+
+        if self.keyboard_marker_id in drawn_before and self.keyboard_marker_id not in drawn_now:
+            self.keyboard_marker_id = None
+
     def forget_markers(self) -> None:
         """The image was cleared: no marker has the cursor or a highlight."""
 
         self.keyboard_marker_id = None
         self.exposure_highlights.clear()
+        self.cancel_overlay_clear()
+
+    def cancel_overlay_clear(self) -> None:
+        """A click on a pan-through overlay no longer clears: it was part of a
+        double-click or a drag, or the markers it was made on have gone."""
+
+        self.overlay_clear_pending = False
+        self.overlay_clear_timer.stop()
+
+    def run_overlay_clear(self) -> None:
+        """No double-click followed the click on a pan-through overlay: it clears.
+
+        Only on the image it was clicked on, in a view still shown: the clear
+        names the current tab's item, which may since be another one.
+        """
+
+        if (
+            self.view.isVisible()
+            and self.view.parts.preview_image.pixmap_item is not None
+            and self.view.current_logical_image_key == self.overlay_clear_image_key
+        ):
+            self.clear_marker_interaction()
+
+    def flush_overlay_clear(self) -> None:
+        """A new press or marker key: the waiting click was a click of its own, so it clears now."""
+
+        if self.overlay_clear_timer.isActive():
+            self.overlay_clear_timer.stop()
+            self.run_overlay_clear()
 
     def set_cluster_member_activated_callback(
         self,
@@ -91,8 +145,7 @@ class PreviewInteraction:
                     marker
                     for marker in self.view.parts.marker_layer.last_display_markers
                     if marker.marker_type == MarkerType.BATCH_CLUSTER
-                    or marker.metadata.get("atlas_lod_role")
-                    in {"batch_position", "unattributed"}
+                    or marker.metadata.get("atlas_lod_role") in BATCH_GLYPH_ROLES
                 ],
                 key=lambda marker: marker.id,
             )
@@ -306,6 +359,15 @@ class PreviewInteraction:
         return self.view.parts.preview_image.pixmap_item.boundingRect().contains(self.view.mapToScene(position))
 
     def clear_marker_interaction(self) -> None:
+        """Drop the marker selection, highlights, keyboard cursor and cluster popup.
+
+        A click with none of them to drop does nothing: a click on the image
+        after a list or project-panel selection used to announce "Cleared
+        marker selection and highlights." with nothing cleared.
+        """
+
+        if not self.has_marker_interaction():
+            return
         self.close_cluster_popup()
         self.keyboard_marker_id = None
         self.exposure_highlights.clear()
@@ -317,6 +379,16 @@ class PreviewInteraction:
         # selection it changes, and they were all unselected above, so it would
         # leave the old selection and the highlight rings on screen.
         self.view.parts.marker_layer.redraw_markers()
+
+    def has_marker_interaction(self) -> bool:
+        """Whether a marker is selected or highlighted, has the cursor, or shows its cluster popup."""
+
+        return bool(
+            self.cluster_member_popup is not None
+            or self.keyboard_marker_id is not None
+            or self.exposure_highlights
+            or any(marker.selected for marker in self.view.parts.marker_layer.source_markers)
+        )
 
     def close_cluster_popup(self) -> None:
         if self.cluster_member_popup is not None:
@@ -333,14 +405,25 @@ class PreviewInteraction:
         """Act on a press over the canvas. False leaves it to the view: a pan."""
 
         camera = self.view.parts.preview_camera
+        layer = self.view.parts.marker_layer
+        # Qt sends a double-click in place of a second press, so a press here
+        # starts a new gesture.
+        self.press_activated_cluster = False
+        self.flush_overlay_clear()
+        droplet = layer.motion.members_at(event.position())
         # A press (the start of a pan) takes the view from an easing zoom; a
         # refit still in flight lands on the fit it promised.
         camera.stop_view_motion(finish_fit=True)
+        layer.settle_for_input()
         if self.view.parts.preview_image.pixmap_item is None:
             return False
 
         item = self.view.itemAt(event.position().toPoint())
         marker = item.data(0) if item is not None else None
+        if droplet is not None and not glyph_holds(marker, droplet):
+            # The press was on a moving droplet whose glyph is elsewhere: it does nothing else.
+            event.accept()
+            return True
         if event.button() == Qt.MouseButton.RightButton:
             self.clear_marker_interaction()
             event.accept()
@@ -377,13 +460,17 @@ class PreviewInteraction:
             ):
                 if marker.marker_type == MarkerType.BATCH_CLUSTER:
                     self.activate_cluster(marker)
+                    self.press_activated_cluster = True
                     event.accept()
                     return True
                 if self.marker_selected is not None:
                     self.marker_selected(marker)
                 event.accept()
                 return True
-            if self.image_contains_view_position(event.position().toPoint()):
+            if isinstance(marker, ImageMarker):
+                # A pan-through overlay: the release decides whether it clears.
+                self.overlay_clear_pending = True
+            elif self.image_contains_view_position(event.position().toPoint()):
                 self.clear_marker_interaction()
             camera.mark_user_interacted("pan")
             self.press_scroll = self.scroll_position()
@@ -393,20 +480,42 @@ class PreviewInteraction:
         """After the view's own release: a click is not a pan.
 
         Leave fit mode only when a drag actually moved the view; a fitted
-        image usually has nothing to scroll at all.
+        image usually has nothing to scroll at all. A click on a pan-through
+        overlay clears once the double-click interval passes with no
+        double-click; a drag across it keeps the selection.
         """
 
-        if self.press_scroll is not None and self.press_scroll != self.scroll_position():
+        moved = self.press_scroll is not None and self.press_scroll != self.scroll_position()
+        if moved:
             self.view.parts.preview_camera.leave_fit_mode()
         self.press_scroll = None
+        if self.overlay_clear_pending:
+            self.overlay_clear_pending = False
+            if not moved:
+                self.overlay_clear_image_key = self.view.current_logical_image_key
+                self.overlay_clear_timer.start(QGuiApplication.styleHints().mouseDoubleClickInterval())
 
     def mouse_double_clicked(self, event: QMouseEvent) -> bool:
         """Open the marker double-clicked, or zoom into a cluster. False leaves it to the view."""
 
         if self.view.parts.preview_image.pixmap_item is None or event.button() != Qt.MouseButton.LeftButton:
             return False
+        # The click that began this double-click did not clear.
+        self.cancel_overlay_clear()
+        if self.press_activated_cluster:
+            # Its press already zoomed into the cluster (or opened its
+            # popup); what the zoom put under the pointer was not chosen.
+            self.press_activated_cluster = False
+            event.accept()
+            return True
+        layer = self.view.parts.marker_layer
+        droplet = layer.motion.members_at(event.position())
+        layer.settle_for_input()
         item = self.view.itemAt(event.position().toPoint())
         marker = item.data(0) if item is not None else None
+        if droplet is not None and not glyph_holds(marker, droplet):
+            event.accept()
+            return True
         if not isinstance(marker, ImageMarker):
             return False
         if marker.marker_type == MarkerType.BATCH_CLUSTER:
@@ -419,7 +528,18 @@ class PreviewInteraction:
     def key_pressed(self, event: QKeyEvent) -> bool:
         """Move, open or drop the keyboard cursor. False leaves the key to the view."""
 
+        if event.key() in {Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down,
+                           Qt.Key.Key_Return, Qt.Key.Key_Enter}:
+            # A marker key is a new gesture, as a press is: the click that waits
+            # clears first. Its timer used to clear the marker this key selected.
+            self.flush_overlay_clear()
+        if event.key() in {Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down,
+                           Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape}:
+            # The cursor moves over glyphs that show in full, in the groups of this scale.
+            self.view.parts.marker_layer.settle_for_input()
         if event.key() == Qt.Key.Key_Escape and self.keyboard_marker_id is not None:
+            # This clear is also the clear of a click that waits.
+            self.cancel_overlay_clear()
             self.clear_marker_interaction()
             event.accept()
             return True

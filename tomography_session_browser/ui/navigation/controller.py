@@ -6,10 +6,22 @@ from dataclasses import dataclass
 
 from tomography_session_browser.presentation.navigation_plan import Jump
 from tomography_session_browser.presentation.context_stack import entity_display_label_singular
-from tomography_session_browser.services.navigation import NavigationResolution, tab_label_for_object
+from tomography_session_browser.services.navigation import (
+    Arrival,
+    NavigationResolution,
+    NoArrivalReason,
+    tab_label_for_object,
+)
 from tomography_session_browser.services.navigation.arrival import atlas_arrival_marker
 from tomography_session_browser.presentation.tab_keys import TabKey
 from tomography_session_browser.presentation.exposure_areas import exposure_areas
+
+#: What the reviewer is told when an arrival selects nothing, by its reason.
+NO_ARRIVAL_MESSAGES: dict[NoArrivalReason, str] = {
+    "tied": "Several exposure areas match this arrival, so none is highlighted.",
+    "unmatched": "No single exposure area matches this arrival, so none is highlighted.",
+    "none_drawn": "This batch position has no markers, so none is highlighted.",
+}
 
 
 class NavigationHost(Protocol):
@@ -77,20 +89,22 @@ def execute_jump(host: NavigationHost, source: Any, key: str, jump: Jump) -> Non
             tab.select_marker(marker_id, arrive=True, frame=jump.frame)
             message += "." if kind is None else f", at its {kind}."
     else:
-        marker_id = jump.arrival_marker_id
+        arrival = jump.arrival_result
         message = jump.message or f"Opened {destination} linked to {subject}."
-        if tab_label is not None and marker_id:
+        if tab_label is not None and isinstance(arrival, Arrival):
             tab = host.viewer_tabs[tab_label]
-            tab.select_marker(marker_id, arrive=True, frame=jump.frame)
+            # A stand-in for the exposure (the first area) opens at fit; only
+            # the exposure the source names flies in.
+            tab.select_marker(arrival.marker_id, arrive=True, frame=jump.frame and arrival.exact)
             area = next((area for area in exposure_areas(tab.held_markers(target) or ())
-                         if area.marker_id == marker_id), None)
+                         if area.marker_id == arrival.marker_id), None)
             if area is not None:
                 message += f" {area.title} selected."
                 if area.on_image is False:
                     message += " It is not on this image."
         elif tab_label is not None and jump.clear_unmatched_arrival:
             host.viewer_tabs[tab_label].select_marker(None)
-            message += " No single exposure area matches this arrival, so none is highlighted."
+            message += f" {NO_ARRIVAL_MESSAGES[arrival.reason]}"
     if jump.frame_index is not None and tab_label is not None:
         # Selection has installed the stack and its parsed frame count. Its
         # existing scrubber owns/debounces the intent and cancels it on change.

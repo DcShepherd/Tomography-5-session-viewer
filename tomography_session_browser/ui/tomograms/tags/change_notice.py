@@ -20,7 +20,7 @@ class ChangeNoticeFrame(QFrame):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             layout.addWidget(label)
-        self.review = link_button("Review…", self, tooltip="Review the recorded and loaded file facts")
+        self.review = link_button("Review", self, tooltip="Review the recorded and loaded file facts")
         layout.addWidget(self.review, alignment=Qt.AlignmentFlag.AlignLeft)
         self.hide()
 

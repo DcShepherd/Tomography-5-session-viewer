@@ -1,4 +1,5 @@
-"""Panel slide components for the motion."""
+"""Panel slide components for the motion: a side panel sliding from its own
+edge (``PanelSlide``), and a panel gliding between two places (``PanelGlide``)."""
 from __future__ import annotations
 from collections.abc import Callable
 from PySide6.QtCore import QRect, Qt
@@ -6,7 +7,7 @@ from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 from tomography_session_browser.ui.motion.spring import Spring
 from tomography_session_browser.ui.motion.tokens import (
-    MOTION_DOCK_OPEN, MOTION_DOCK_CLOSE, PIXEL_SETTLE_DISTANCE, PIXEL_SETTLE_VELOCITY, SpringSpec,
+    MOTION_CONTEXT_MOVE, MOTION_DOCK_OPEN, MOTION_DOCK_CLOSE, PIXEL_SETTLE_DISTANCE, PIXEL_SETTLE_VELOCITY, SpringSpec,
 )
 
 
@@ -177,3 +178,166 @@ class PanelSlide(QWidget):
         self.hide()
         self.deleteLater()
 
+
+def _lerp_rect(start: QRect, end: QRect, t: float) -> QRect:
+    def mix(a: int, b: int) -> int:
+        return round(a + (b - a) * t)
+
+    return QRect(mix(start.left(), end.left()), mix(start.top(), end.top()),
+                 max(0, mix(start.width(), end.width())), max(0, mix(start.height(), end.height())))
+
+
+def _travel(start: QRect, end: QRect) -> float:
+    return max(1.0, float(max(abs(end.top() - start.top()), abs(end.left() - start.left()),
+                              abs(end.bottom() - start.bottom()), abs(end.right() - start.right()))))
+
+
+class PanelGlide(QWidget):
+    """``PanelSlide`` between two rectangles: the stacked Context's move (D9 V4.2).
+
+    The panel is already in its final place, laid out once; an opaque
+    ``backdrop`` covers that place until the picture lands. The picture, of
+    the panel as it now stands, is drawn in a frame that moves from ``start``
+    to ``end`` on a critically damped spring (``MOTION_CONTEXT_MOVE``) and is
+    clipped to it, its top-left kept at the frame's top-left. The frame never
+    rises above ``min_top`` (the list's last row), so it never covers the
+    rows. Its one-pixel divider turns from the top edge to the left edge with
+    the spring's progress, or back (board 7).
+
+    ``retarget`` continues from the painted rectangle and speed. Mouse events
+    pass through; it removes itself when it settles or is dismissed.
+    """
+
+    def __init__(
+        self,
+        parent: QWidget,
+        start: QRect,
+        end: QRect,
+        picture: QPixmap,
+        *,
+        backdrop: QColor,
+        line: QColor,
+        top_line_at_end: bool,
+        min_top: int | None = None,
+        spec: SpringSpec | None = None,
+        on_finished: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("panelGlide")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self._spec = spec or MOTION_CONTEXT_MOVE
+        self._colour, self._line = QColor(backdrop), QColor(line)
+        self._on_finished = on_finished
+        self._min_top = min_top
+        self._spring: Spring | None = None
+        self.backdrop = SlideBackdrop(parent, end, backdrop)
+        springs: list[Spring] = []
+        self._springs = springs
+
+        # The shared ticker must never step a glide destroyed mid-way.
+        def _cleanup(*_args, backdrop=self.backdrop, springs=springs) -> None:
+            for spring in springs:
+                if spring.is_animating:
+                    spring.reset(spring.value)
+            try:
+                backdrop.deleteLater()
+            except RuntimeError:
+                pass  # went with its parent
+
+        self.destroyed.connect(_cleanup)
+        self.backdrop.show()
+        self.backdrop.raise_()
+        self.show()
+        self.raise_()
+        self._aim(start, end, picture, top_line_at_end=top_line_at_end, velocity=0.0)
+
+    def _aim(self, start: QRect, end: QRect, picture: QPixmap, *, top_line_at_end: bool, velocity: float) -> None:
+        self._start, self._end = QRect(start), QRect(end)
+        self._picture = picture
+        self._top_line_at_end = top_line_at_end
+        travel = _travel(start, end)
+        if self._spring is not None:
+            self._spring.reset(self._spring.value)
+        spring = Spring(0.0, spec=self._spec, on_update=self._moved, on_settled=self._arrived, widget=self,
+                        settle_distance=PIXEL_SETTLE_DISTANCE / travel, settle_velocity=PIXEL_SETTLE_VELOCITY / travel)
+        spring.velocity = velocity
+        self._spring = spring
+        self._springs.append(spring)
+        self._moved(0.0)
+        spring.set_target(1.0)
+
+    def retarget(self, end: QRect, picture: QPixmap, *, top_line_at_end: bool, min_top: int | None) -> None:
+        """Head for a new place from the painted rectangle, keeping the speed.
+
+        The speed in pixels carries over; heading back, it first slows the
+        frame, so the reversal has no jump.
+        """
+
+        here = self.painted_rect()
+        spring = self._spring
+        old_travel = _travel(self._start, self._end)
+        new_travel = _travel(here, end)
+        velocity = 0.0 if spring is None else -abs(spring.velocity) * old_travel / new_travel
+        self._min_top = min_top
+        self.backdrop.setGeometry(end)
+        self.backdrop.show()
+        self.backdrop.raise_()
+        self.raise_()
+        self._aim(here, end, picture, top_line_at_end=top_line_at_end, velocity=velocity)
+
+    def follow(self, end: QRect, *, min_top: int | None) -> None:
+        """The same place moved with the layout: end there, keeping the progress."""
+
+        self._end, self._min_top = QRect(end), min_top
+        self.backdrop.setGeometry(end)
+        self._moved(self.progress)
+
+    @property
+    def progress(self) -> float:
+        return 0.0 if self._spring is None else min(1.0, max(0.0, self._spring.value))
+
+    @property
+    def end(self) -> QRect:
+        return QRect(self._end)
+
+    def painted_rect(self) -> QRect:
+        rect = _lerp_rect(self._start, self._end, self.progress)
+        if self._min_top is not None and rect.top() < self._min_top:
+            rect.setTop(self._min_top)
+        return rect
+
+    def dismiss(self) -> None:
+        if self._spring is not None:
+            self._spring.reset(self._spring.value)
+        self._finish()
+
+    def _moved(self, _value: float) -> None:
+        self.setGeometry(self.painted_rect())
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), self._colour)
+        painter.drawPixmap(0, 0, self._picture)
+        top = self.progress if self._top_line_at_end else 1.0 - self.progress
+        for opacity, horizontal in ((top, True), (1.0 - top, False)):
+            if opacity <= 0.0:
+                continue
+            colour = QColor(self._line)
+            colour.setAlphaF(colour.alphaF() * opacity)
+            if horizontal:
+                painter.fillRect(0, 0, self.width(), 1, colour)
+            else:
+                painter.fillRect(0, 0, 1, self.height(), colour)
+
+    def _arrived(self) -> None:
+        on_finished, self._on_finished = self._on_finished, None
+        if on_finished is not None:
+            on_finished()
+        self._finish()
+
+    def _finish(self) -> None:
+        self.backdrop.hide()
+        self.hide()
+        self.deleteLater()

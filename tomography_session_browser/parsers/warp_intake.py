@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterator
 import os
 from pathlib import Path
 import re
 import struct
 
-from tomography_session_browser.domain.folder_type import TypeFoundBy
+from tomography_session_browser.domain.display_names import count_phrase, names_text
+from tomography_session_browser.domain.folder_type import DenoisedFolder, TypeFoundBy, WarpDenoised
 from tomography_session_browser.domain.identity import path_identity_key
 from tomography_session_browser.domain.tomograms import WARP_OUTPUT, ProcessingSource, Tomogram, Volume
 from tomography_session_browser.parsers.path_utils import natural_key
 from tomography_session_browser.parsers.volume_header import CLOUD_ONLY_FILE_WARNING, cloud_only, read_volume
+from tomography_session_browser.parsers.project_stacks import warp_stacks
 from tomography_session_browser.parsers.recorded_metrics import read_processing_evidence
 from tomography_session_browser.parsers.acquisition_evidence import (
     parse_tomostar, read_metadata, reconstruction_evidence, warp_evidence,
@@ -21,11 +24,15 @@ from tomography_session_browser.parsers.acquisition_evidence import (
 WARP_VERSIONS = (
     ("warp_tiltseries/reconstruction", "Raw"),
     ("warp_tiltseries/reconstruction/deconv", "Deconvolved"),
-    ("denoised", "Denoised"),
+    (WarpDenoised.ROOT, "Denoised"),
+    (WarpDenoised.TILT_SERIES, "Denoised"),
     ("warp_tiltseries/reconstruction/even", "Even"),
     ("warp_tiltseries/reconstruction/odd", "Odd"),
 )
 VOLUME_NAME = re.compile(r"^(?P<stem>.+)_(?P<spacing>\d+(?:\.\d+)?)Apx$", re.IGNORECASE)
+#: A Noise2Map half map (``--denoise_separately``): ``<map>_1`` and ``<map>_2``. A
+#: denoised folder does not load it as a tomogram (Warp format review D2).
+HALF_MAP = re.compile(r"^.+_\d+(?:\.\d+)?Apx_[12]$", re.IGNORECASE)
 #: Where Warp writes output inside its project. A folder chosen at one of these
 #: loads that project (owner D1 and D3, 20 November 2026): Warp writes space
 #: group 0 and no labels in its volumes, so their headers cannot prove them.
@@ -215,7 +222,87 @@ def duplicate_version_warnings(stem: str, volumes: list[Volume]) -> tuple[str, .
     )
 
 
-def load_warp_source(path: Path) -> ProcessingSource:
+def volume_files(folder: Path, stem: re.Pattern[str] | None = None) -> Iterator[Path]:
+    """The files in ``folder`` with one of ``VOLUME_SUFFIXES``, and a stem that ``stem`` matches if given.
+
+    Names only; no header is read. Names are compared before the file system is
+    asked, so only a matching entry costs a check. A folder that cannot be
+    listed gives none, and an entry that cannot be checked is skipped.
+    """
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if entry.suffix.lower() not in VOLUME_SUFFIXES or (stem is not None and not stem.fullmatch(entry.stem)):
+            continue
+        try:
+            is_file = entry.is_file()
+        except OSError:
+            continue
+        if is_file:
+            yield entry
+
+
+def holds_warp_volume(folder: Path) -> bool:
+    """``folder`` holds a volume file with Warp's tomogram name, by names alone; the first one ends the search."""
+    return next(volume_files(folder, VOLUME_NAME), None) is not None
+
+
+def two_denoised_folders(project: Path) -> bool:
+    """Both ``WarpDenoised`` folders hold a volume with Warp's tomogram name: the user selects one (D3)."""
+    return all(holds_warp_volume(project / folder) for folder in WarpDenoised)
+
+
+def denoised_choice(project: Path) -> tuple[DenoisedFolder, ...]:
+    """The denoised folders for the user to select between, or () when at most one holds tomograms (D3).
+
+    One pass over each folder's names and file dates; no header is read. A
+    folder counts the volume files that it would load, so not the Noise2Map
+    half maps, and holds tomograms when one of them has Warp's tomogram name.
+    """
+    folders = []
+    for folder in WarpDenoised:
+        files = [entry for entry in volume_files(project / folder) if not HALF_MAP.fullmatch(entry.stem)]
+        spacings = {float(match.group("spacing")) for entry in files if (match := VOLUME_NAME.fullmatch(entry.stem))}
+        if not spacings:
+            return ()
+        folders.append(DenoisedFolder(folder, len(files), tuple(sorted(spacings)), _newest(files)))
+    return tuple(folders)
+
+
+def _newest(files: list[Path]) -> float | None:
+    """The modification time of the newest of ``files`` (POSIX seconds); a file that cannot be read is skipped."""
+    times = []
+    for file in files:
+        try:
+            times.append(file.stat().st_mtime)
+        except OSError:
+            continue
+    return max(times, default=None)
+
+
+def _versions_to_read(conflict: bool, selected: WarpDenoised | None) -> tuple[tuple[str, str], ...]:
+    """The rows of ``WARP_VERSIONS`` that a load reads (D3).
+
+    When both denoised folders hold tomograms (``conflict``), only the
+    ``selected`` one is read; with no selection, neither is.
+    """
+    if not conflict:
+        return WARP_VERSIONS
+    return tuple((relative, version) for relative, version in WARP_VERSIONS
+                 if not isinstance(relative, WarpDenoised) or relative == selected)
+
+
+def load_warp_source(path: Path, *, denoised: WarpDenoised | None = None) -> ProcessingSource:
+    """The project's tomograms from the known output folders (``WARP_VERSIONS``), and its tilt stacks.
+
+    ``denoised`` is the user's kept denoised folder. It counts only when both
+    folders hold tomograms; then the other folder is not read. With no
+    selection, neither is read and a warning says so: the app does not choose
+    between them (D3). Noise2Map half maps are named in a warning, never loaded
+    as tomograms (D2).
+    """
     path = path.resolve()
     if not is_warp_source(path):
         raise ValueError("Choose a Warp processing root containing warp_tiltseries.settings or warp_tiltseries and tomostar.")
@@ -223,7 +310,14 @@ def load_warp_source(path: Path) -> ProcessingSource:
     grouped: dict[str, list[Volume]] = defaultdict(list)
     issues: list[str] = []
     versions_complete = True
-    for relative, version in WARP_VERSIONS:
+    conflict = two_denoised_folders(path)
+    selected = denoised if conflict else None
+    if conflict and selected is None:
+        issues.append(f"{WarpDenoised.ROOT} and {WarpDenoised.TILT_SERIES} both hold denoised tomograms. The app does "
+                      "not choose between them, so it loads neither. Load the project again to select one.")
+        versions_complete = False
+    halves: dict[str, list[str]] = defaultdict(list)
+    for relative, version in _versions_to_read(conflict, selected):
         folder = path / relative
         if not folder.is_dir():
             if not confirmed_absent(folder):
@@ -237,12 +331,15 @@ def load_warp_source(path: Path) -> ProcessingSource:
             versions_complete = False
             continue
         for file in files:
-            if file.suffix.lower() not in (".mrc", ".rec", ".map"):
+            if file.suffix.lower() not in VOLUME_SUFFIXES:
                 continue
             if not file.is_file():
                 if not file.is_dir():
                     issues.append(f"{file.relative_to(path).as_posix()}: could not be checked. It may still be there.")
                     versions_complete = False
+                continue
+            if isinstance(relative, WarpDenoised) and HALF_MAP.fullmatch(file.stem):
+                halves[relative].append(file.name)
                 continue
             match = VOLUME_NAME.fullmatch(file.stem)
             stem = match.group("stem") if match else file.stem
@@ -251,6 +348,9 @@ def load_warp_source(path: Path) -> ProcessingSource:
             except OSError as exc:
                 issues.append(f"{file.name}: {exc}")
                 versions_complete = False
+    for relative, names in halves.items():
+        issues.append(f"{relative}: the app does not load {count_phrase(len(names), 'Noise2Map half map')} "
+                      f"as tomograms: {names_text(names)}.")
     tomograms = []
     for stem in sorted(grouped, key=natural_key):
         evidence = warp_evidence(path, stem)
@@ -261,5 +361,7 @@ def load_warp_source(path: Path) -> ProcessingSource:
                                   tuple(grouped[stem]), evidence, warnings + processing.warnings, processing))
     if not tomograms:
         issues.append("No reconstruction MRC files were found in the known Warp output directories.")
+    stacks, stack_issues = warp_stacks(path)
     return ProcessingSource(source_key, path.name, path, tuple(tomograms),
-                            warnings=tuple(issues), versions_complete=versions_complete)
+                            warnings=(*issues, *stack_issues), versions_complete=versions_complete,
+                            stacks=stacks, denoised_folder=selected)

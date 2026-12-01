@@ -96,7 +96,7 @@ def no_session_state() -> EmptyState:
         title="No session loaded",
         detail="Load a Tomography 5 session folder, or a Warp, IMOD, AreTomo3, Scipion job or reconstruction folder. You can load several at once.",
         evidence=("Ctrl+O opens Load sessions. Source folders stay unchanged.",),
-        primary=EmptyStateAction("Load sessions…", COMMAND_OPEN_SESSION),
+        primary=EmptyStateAction("Load sessions", COMMAND_OPEN_SESSION),
     )
 
 
@@ -233,13 +233,13 @@ def viewer_empty_state(
 def no_processing_state() -> EmptyState:
     return EmptyState(KIND_NO_ENTITIES, "No tomogram sources loaded",
         "Load a Warp, IMOD, AreTomo3, Scipion or reconstruction folder to review tomograms.",
-        primary=EmptyStateAction("Load processing folder…", COMMAND_OPEN_SESSION))
+        primary=EmptyStateAction("Load processing folder", COMMAND_OPEN_SESSION))
 
 
 def empty_processing_state() -> EmptyState:
     return EmptyState(KIND_NO_ENTITIES, "No tomograms detected in this folder",
         "Check the source folders in Context, or load another processing folder.",
-        primary=EmptyStateAction("Load processing folder…", COMMAND_OPEN_SESSION))
+        primary=EmptyStateAction("Load processing folder", COMMAND_OPEN_SESSION))
 
 
 def tomogram_reload_state(notice: str) -> EmptyState:

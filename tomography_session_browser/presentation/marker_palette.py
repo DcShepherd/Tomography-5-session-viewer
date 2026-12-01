@@ -38,6 +38,7 @@ other marker prints in its screen colour.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Final
 
 from tomography_session_browser.domain.markers import ImageMarker, MarkerType
@@ -76,24 +77,47 @@ STATUS_UNATTRIBUTED: Final[str] = "#9ca3af"
 #: markers and fills none (Q4).
 EXPOSURE_FILL_ALPHA: Final[int] = 31
 
-#: Outline and fill opacity (of 255) per marker type, when the type sets the colour.
-_TYPE_STYLES: Final[dict[str, tuple[str, str | None, int]]] = {
-    MarkerType.SEARCH_MAP: (FRAME, None, 0),
-    MarkerType.OVERVIEW: (FRAME, None, 0),
+class MarkerShape(StrEnum):
+    """How the viewer draws a point marker beyond its outline. Screen only.
+
+    ``OUTLINE`` draws the marker's own shape. ``CROSS`` adds a cross over it
+    (a tilt series). ``RING`` draws a small hollow ring that keeps one size on
+    screen at every zoom, with its name tag always on (a batch position, D9
+    V1.1). The PDF does not read this: it strokes every point marker as a
+    circle with no fill and no cross.
+    """
+
+    OUTLINE = "outline"
+    CROSS = "cross"
+    RING = "ring"
+
+
+#: Outline, fill, fill opacity (of 255) and screen shape per marker type, when
+#: the type sets the colour. The shape applies whatever sets the colour.
+_TYPE_STYLES: Final[dict[str, tuple[str, str | None, int, MarkerShape]]] = {
+    MarkerType.SEARCH_MAP: (FRAME, None, 0, MarkerShape.OUTLINE),
+    MarkerType.OVERVIEW: (FRAME, None, 0, MarkerShape.OUTLINE),
     # A target with no status of its own is "unattributed", not a colour that
-    # another marker type already means.
-    MarkerType.BATCH_POSITION: (STATUS_UNATTRIBUTED, None, 70),
-    MarkerType.TEMPLATE_AREA: (MARKER_TEMPLATE, None, 35),
-    MarkerType.EXPOSURE_AREA: (MARKER_EXPOSURE, None, EXPOSURE_FILL_ALPHA),
+    # another marker type already means. A hollow ring: no fill (D9 V1.1).
+    MarkerType.BATCH_POSITION: (STATUS_UNATTRIBUTED, None, 0, MarkerShape.RING),
+    MarkerType.TEMPLATE_AREA: (MARKER_TEMPLATE, None, 35, MarkerShape.OUTLINE),
+    MarkerType.EXPOSURE_AREA: (MARKER_EXPOSURE, None, EXPOSURE_FILL_ALPHA, MarkerShape.OUTLINE),
     # Cyan and dotted: a frame by its line, but kept easy to find.
-    MarkerType.CAMERA_FOV: (MARKER_CAMERA, CAMERA_FILL, 34),
-    MarkerType.BATCH_LABEL: (MARKER_EXPOSURE, None, 0),
-    MarkerType.TRACKING_AREA: (MARKER_TRACKING, None, 70),
-    MarkerType.FOCUS_AREA: (MARKER_FOCUS, None, 70),
-    MarkerType.CONDITION_AREA: (MARKER_CONDITION, None, 70),
-    MarkerType.TILT_SERIES: (STATUS_UNATTRIBUTED, None, 70),
-    MarkerType.LINK_LINE: (MARKER_LINK, None, 0),
+    MarkerType.CAMERA_FOV: (MARKER_CAMERA, CAMERA_FILL, 34, MarkerShape.OUTLINE),
+    MarkerType.BATCH_LABEL: (MARKER_EXPOSURE, None, 0, MarkerShape.OUTLINE),
+    MarkerType.TRACKING_AREA: (MARKER_TRACKING, None, 70, MarkerShape.OUTLINE),
+    MarkerType.FOCUS_AREA: (MARKER_FOCUS, None, 70, MarkerShape.OUTLINE),
+    MarkerType.CONDITION_AREA: (MARKER_CONDITION, None, 70, MarkerShape.OUTLINE),
+    MarkerType.TILT_SERIES: (STATUS_UNATTRIBUTED, None, 70, MarkerShape.CROSS),
+    MarkerType.LINK_LINE: (MARKER_LINK, None, 0, MarkerShape.OUTLINE),
 }
+
+
+def marker_shape(marker_type: str) -> MarkerShape:
+    """The screen shape a marker of ``marker_type`` is drawn with."""
+
+    style = _TYPE_STYLES.get(marker_type)
+    return style[3] if style is not None else MarkerShape.OUTLINE
 
 #: Marker types a failed acquisition recolours: a failed batch propagates its
 #: status to every marker it spawns, so failures read in red on every tab.
@@ -183,6 +207,8 @@ STATUS_STROKES: Final[dict[str, str]] = {
 
 
 def _status_fill_alpha(marker: ImageMarker) -> int:
+    if marker_shape(marker.marker_type) is MarkerShape.RING:
+        return 0
     return EXPOSURE_FILL_ALPHA if marker.marker_type == MarkerType.EXPOSURE_AREA else _STATUS_FILL_ALPHA
 
 
@@ -214,7 +240,7 @@ def marker_style(marker: ImageMarker, *, queued_stroke: str, fallback_stroke: st
     style = _TYPE_STYLES.get(marker.marker_type)
     if style is None:
         return MarkerStyle(fallback_stroke, fallback_stroke, _FALLBACK_FILL_ALPHA, "type")
-    stroke, fill, alpha = style
+    stroke, fill, alpha, _shape = style
     line = FRAME_LINES.get(marker.marker_type, "solid")
     return MarkerStyle(stroke, fill or stroke, alpha, "type", line=line, halo=stroke == FRAME)
 

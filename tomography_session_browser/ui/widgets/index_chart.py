@@ -242,10 +242,6 @@ class IndexChart(QWidget):
         painter.drawText(QRectF(-rect.height()/2, -metrics.height()/2, rect.height(), metrics.height()),
                          Qt.AlignmentFlag.AlignCenter, f"{self.model.title} ({self.model.unit})")
         painter.restore()
-        if self.focus_frame is None and self.keyboard_focus and self.hasFocus():
-            painter.setPen(QPen(QColor(palette.accent), 1, Qt.PenStyle.DotLine))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
         painter.end()
 
     def focusInEvent(self, event) -> None:  # noqa: N802
@@ -261,12 +257,12 @@ class IndexChart(QWidget):
         super().focusOutEvent(event)
 
     def refresh_focus_frame(self) -> None:
-        if self.focus_frame is not None:
-            frame = self.focus_frame
-            frame.setProperty('keyboardFocus', self.keyboard_focus)
-            frame.style().unpolish(frame)
-            frame.style().polish(frame)
-            frame.update()
+        """The app's focus ring marks keyboard focus (``focus_ring``); nothing to restyle."""
+
+    def focus_ring_target(self) -> QWidget:
+        """The ring goes round the chart's card when it has one (batch 3)."""
+
+        return self.focus_frame if self.focus_frame is not None else self
 
     def pick_at(self, point: QPointF) -> ChartPick | None:
         selected = next(((series, index) for series, index, rect in self.bin_rects() if rect.contains(point)), None)

@@ -109,6 +109,13 @@ def atlas_batch_label_placements(
     Collision tests happen in screen space against every marker hit target and
     every previously accepted chip.  A straight leader is requested whenever a
     label is nudged; labels that still collide at 18 dp are dropped.
+
+    Obstacles are looked up in a grid of screen cells, so each candidate is
+    tested only against the boxes that share a cell with it.  Two boxes that
+    overlap with positive area always share a cell, so the answer is the same
+    as testing every box.  A box with a NaN or infinite edge has no cell: every
+    plate is tested against it, and a plate with such an edge is tested against
+    every box, so the answer is still the one every-box testing gives.
     """
 
     scale = max(float(view_scale), 0.01)
@@ -122,52 +129,131 @@ def atlas_batch_label_placements(
         for marker in markers
         if marker.x is not None and marker.y is not None
     }
-    placed_boxes: list[tuple[float, float, float, float]] = []
+    return _grid_label_placements(markers, scale=scale, marker_obstacles=marker_obstacles)
+
+
+def _grid_label_placements(
+    markers: Sequence[ImageMarker],
+    *,
+    scale: float,
+    marker_obstacles: dict[str, tuple[float, float, float, float]],
+) -> dict[str, AtlasLabelPlacement]:
+    index = _BoxIndex()
+    for marker_id, box in marker_obstacles.items():
+        index.add(marker_id, box)
     placements: dict[str, AtlasLabelPlacement] = {}
-    nudge_candidates = (
-        0.0,
-        -6.0,
-        6.0,
-        -12.0,
-        12.0,
-        -LABEL_MAX_NUDGE_DP,
-        LABEL_MAX_NUDGE_DP,
-    )
     for marker in sorted(markers, key=lambda value: value.id):
         if marker.x is None or marker.y is None or not marker.label:
             continue
-        text_width = max(
-            ATLAS_LABEL_FONT_SIZE_PX * 0.62,
-            len(marker.label) * ATLAS_LABEL_FONT_SIZE_PX * 0.63,
-        )
-        plate_width = text_width + LABEL_HORIZONTAL_PADDING_DP * 2
-        center_x = float(marker.x) * scale
+        plate_width = _atlas_plate_width(marker.label)
+        left = float(marker.x) * scale + LABEL_OFFSET_DP
         center_y = float(marker.y) * scale
-        left = center_x + LABEL_OFFSET_DP
-        padding = ATLAS_LABEL_COLLISION_PADDING_PX
-        other_marker_boxes = [
-            box for marker_id, box in marker_obstacles.items() if marker_id != marker.id
-        ]
-        for nudge in nudge_candidates:
-            top = center_y - LABEL_HEIGHT_DP / 2 + nudge
-            bounds = (
-                left - padding,
-                top - padding,
-                plate_width + padding * 2,
-                LABEL_HEIGHT_DP + padding * 2,
-            )
-            obstacles = other_marker_boxes + placed_boxes
-            if any(_intersection_area(bounds, other) > 0 for other in obstacles):
+        for nudge in _ATLAS_LABEL_NUDGES:
+            bounds = _atlas_plate_bounds(left, center_y - LABEL_HEIGHT_DP / 2 + nudge, plate_width)
+            if index.collides(bounds, ignore_id=marker.id):
                 continue
-            placements[marker.id] = AtlasLabelPlacement(
-                x_offset_px=LABEL_OFFSET_DP,
-                y_offset_px=-LABEL_HEIGHT_DP / 2 + nudge,
-                width_px=plate_width,
-                leader=abs(nudge) > 1e-9,
-            )
-            placed_boxes.append(bounds)
+            placements[marker.id] = _atlas_placement(plate_width, nudge)
+            index.add(_PLACED_LABEL, bounds)
             break
     return placements
+
+
+_ATLAS_LABEL_NUDGES = (0.0, -6.0, 6.0, -12.0, 12.0, -LABEL_MAX_NUDGE_DP, LABEL_MAX_NUDGE_DP)
+#: Owner tag of an accepted label plate: never equal to a marker id, so never ignored.
+_PLACED_LABEL = object()
+
+
+class _BoxIndex:
+    """Screen boxes filed under every grid cell they touch, for overlap queries.
+
+    A box that would fill more than ``MAX_CELLS`` cells is kept in a short list
+    that every query tests, so one huge box cannot fill the grid. A box with a
+    NaN or infinite edge has no cell, and goes in that list too: it can still
+    overlap a finite plate with positive area, because ``_intersection_area``
+    keeps the finite side of a ``min`` or ``max`` with NaN. A plate with such
+    an edge is tested against every box.
+    """
+
+    CELL_DP = 32.0
+    MAX_CELLS = 64
+
+    def __init__(self) -> None:
+        self._cells: dict[tuple[int, int], list[tuple[object, tuple[float, float, float, float]]]] = {}
+        self._oversize: list[tuple[object, tuple[float, float, float, float]]] = []
+        self._entries: list[tuple[object, tuple[float, float, float, float]]] = []
+
+    @classmethod
+    def _span(cls, box: tuple[float, float, float, float]) -> tuple[int, int, int, int] | None:
+        """The cells ``box`` touches, or ``None`` when an edge is NaN or infinite."""
+
+        x, y, width, height = box
+        cell = cls.CELL_DP
+        edges = (x / cell, (x + width) / cell, y / cell, (y + height) / cell)
+        if not all(math.isfinite(edge) for edge in edges):
+            return None
+        return (math.floor(edges[0]), math.floor(edges[1]), math.floor(edges[2]), math.floor(edges[3]))
+
+    def add(self, owner: object, box: tuple[float, float, float, float]) -> None:
+        entry = (owner, box)
+        self._entries.append(entry)
+        span = self._span(box)
+        if span is None:
+            self._oversize.append(entry)
+            return
+        x0, x1, y0, y1 = span
+        if x1 < x0 or y1 < y0:
+            # Negative extent: it never overlaps anything with positive area.
+            return
+        if (x1 - x0 + 1) * (y1 - y0 + 1) > self.MAX_CELLS:
+            self._oversize.append(entry)
+            return
+        for cell_x in range(x0, x1 + 1):
+            for cell_y in range(y0, y1 + 1):
+                self._cells.setdefault((cell_x, cell_y), []).append(entry)
+
+    def collides(self, bounds: tuple[float, float, float, float], *, ignore_id: object) -> bool:
+        """Whether any box other than ``ignore_id``'s overlaps ``bounds`` with positive area."""
+
+        span = self._span(bounds)
+        if span is None:
+            return any(owner != ignore_id and _intersection_area(bounds, box) > 0 for owner, box in self._entries)
+        for owner, box in self._oversize:
+            if owner != ignore_id and _intersection_area(bounds, box) > 0:
+                return True
+        x0, x1, y0, y1 = span
+        for cell_x in range(x0, x1 + 1):
+            for cell_y in range(y0, y1 + 1):
+                for owner, box in self._cells.get((cell_x, cell_y), ()):
+                    if owner != ignore_id and _intersection_area(bounds, box) > 0:
+                        return True
+        return False
+
+
+def _atlas_plate_width(label: str) -> float:
+    text_width = max(
+        ATLAS_LABEL_FONT_SIZE_PX * 0.62,
+        len(label) * ATLAS_LABEL_FONT_SIZE_PX * 0.63,
+    )
+    return text_width + LABEL_HORIZONTAL_PADDING_DP * 2
+
+
+def _atlas_plate_bounds(left: float, top: float, plate_width: float) -> tuple[float, float, float, float]:
+    padding = ATLAS_LABEL_COLLISION_PADDING_PX
+    return (
+        left - padding,
+        top - padding,
+        plate_width + padding * 2,
+        LABEL_HEIGHT_DP + padding * 2,
+    )
+
+
+def _atlas_placement(plate_width: float, nudge: float) -> AtlasLabelPlacement:
+    return AtlasLabelPlacement(
+        x_offset_px=LABEL_OFFSET_DP,
+        y_offset_px=-LABEL_HEIGHT_DP / 2 + nudge,
+        width_px=plate_width,
+        leader=abs(nudge) > 1e-9,
+    )
 
 
 def exposure_batch_label(marker: ImageMarker) -> str | None:

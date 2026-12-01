@@ -2,6 +2,7 @@
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+import math
 from pathlib import Path, PureWindowsPath
 import re
 import shlex
@@ -58,8 +59,13 @@ def recorded_path(raw: str, base: Path) -> Path:
 
 
 def parse_tomostar(text: str, base: Path) -> tuple[Path, ...]:
+    return tuple(movie for movie, _angle in parse_tomostar_tilts(text, base))
+
+
+def parse_tomostar_tilts(text: str, base: Path) -> tuple[tuple[Path, float | None], ...]:
+    """Each row's movie and its recorded ``_wrpAngleTilt``, None when the row has no finite angle."""
     columns: list[str] = []
-    paths = []
+    rows: list[tuple[Path, float | None]] = []
     in_loop = False
     for line in text.splitlines():
         line = line.strip()
@@ -73,7 +79,7 @@ def parse_tomostar(text: str, base: Path) -> tuple[Path, ...]:
         if line.startswith('_'):
             tokens = line.split()
             name = tokens[0]
-            if name in columns or paths:
+            if name in columns or rows:
                 raise ValueError('Duplicate or late tomostar column.')
             if len(tokens) > 1 and (len(tokens) != 2 or tokens[1] != f'#{len(columns)+1}'):
                 raise ValueError('Tomostar column numbering is inconsistent.')
@@ -84,12 +90,21 @@ def parse_tomostar(text: str, base: Path) -> tuple[Path, ...]:
         fields = shlex.split(line, posix=False)
         if len(fields) != len(columns):
             raise ValueError('Tomostar row does not match its declared column count.')
-        paths.append(recorded_path(fields[columns.index('_wrpMovieName')], base))
+        angle = fields[columns.index('_wrpAngleTilt')] if '_wrpAngleTilt' in columns else ''
+        rows.append((recorded_path(fields[columns.index('_wrpMovieName')], base), finite_number(angle)))
     if not in_loop or '_wrpMovieName' not in columns:
         raise ValueError('Tomostar has no declared movie column.')
-    if not paths:
+    if not rows:
         raise ValueError('Tomostar declares movies but has no complete data rows.')
-    return tuple(paths)
+    return tuple(rows)
+
+
+def finite_number(text: str) -> float | None:
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
 
 
 def parse_warp_xml(text: str, base: Path) -> tuple[Path, ...]:
@@ -98,6 +113,28 @@ def parse_warp_xml(text: str, base: Path) -> tuple[Path, ...]:
     if any(not block.strip() for block in values):
         raise ValueError('Warp XML contains an empty MoviePath entry.')
     return tuple(recorded_path(value, base) for block in values for value in block.splitlines() if value.strip())
+
+
+def parse_warp_views(text: str, base: Path) -> tuple[tuple[Path, bool], ...]:
+    """Each view's movie, and whether Warp uses the view.
+
+    ``Angles`` gives no value here, because Warp refines it. The number of its
+    lines proves that the three lists describe the same views.
+    """
+    tree = ElementTree.fromstring(text)
+    lists: dict[str, list[str]] = {}
+    for name in ('MoviePath', 'UseTilt', 'Angles'):
+        found = [element.text or '' for element in tree if element.tag.rsplit('}', 1)[-1] == name]
+        if len(found) != 1:
+            raise ValueError(f'Warp XML does not have one {name} list.')
+        lists[name] = [line.strip() for line in found[0].strip().splitlines()]
+    if len({len(lines) for lines in lists.values()}) != 1:
+        raise ValueError('Warp XML lists different numbers of views.')
+    used = [line.casefold() for line in lists['UseTilt']]
+    if not all(value in ('true', 'false') for value in used):
+        raise ValueError('Warp XML has an unknown UseTilt value.')
+    return tuple((recorded_path(movie, base), value == 'true')
+                 for movie, value in zip(lists['MoviePath'], used, strict=True))
 
 
 def timestamp(value: str) -> str:
@@ -144,11 +181,12 @@ def signature(header: dict, rows: list[tuple[int, dict]], expected_count: int | 
     return MdocSignature(tuple(records), str(image) if image else None)
 
 
-def parse_mdoc_link(text: str, base: Path) -> tuple[tuple[Path, ...] | str, MdocSignature | str]:
+def mdoc_rows(text: str) -> tuple[dict[str, str], list[tuple[int, dict[str, str]]], tuple[str, ...]]:
+    """The header, each ``ZValue`` section, and the linking keys found twice in one section, in order."""
     header: dict[str, str] = {}
     rows: list[tuple[int, dict[str, str]]] = []
     current = header
-    movie_issue = record_issue = ''
+    repeated: list[str] = []
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith('#'):
@@ -162,15 +200,32 @@ def parse_mdoc_link(text: str, base: Path) -> tuple[tuple[Path, ...] | str, Mdoc
         elif '=' in line:
             key, value = (part.strip() for part in line.split('=', 1))
             if key in current and key in ('SubFramePath', 'DateTime', 'TiltAngle', 'ImageFile'):
-                if key == 'SubFramePath':
-                    movie_issue = f'Duplicate MDOC {key}.'
-                else:
-                    record_issue = f'Duplicate MDOC {key}.'
+                repeated.append(key)
             current[key] = value
         else:
             raise ValueError('Malformed MDOC record.')
     if not rows:
         raise ValueError('MDOC has no tilt records.')
+    return header, rows, tuple(repeated)
+
+
+def parse_mdoc_angles(text: str, base: Path) -> dict[str, float]:
+    """The recorded angle of each movie, by ``movie_name``. A movie that two sections name is absent."""
+    _header, rows, repeated = mdoc_rows(text)
+    if 'SubFramePath' in repeated or 'TiltAngle' in repeated:
+        raise ValueError('An MDOC section has two movies or two angles.')
+    angles: dict[str, float | None] = {}
+    for _, row in rows:
+        if path := row.get('SubFramePath'):
+            name = movie_name(path)
+            angles[name] = None if name in angles else finite_number(row.get('TiltAngle', ''))
+    return {name: angle for name, angle in angles.items() if angle is not None}
+
+
+def parse_mdoc_link(text: str, base: Path) -> tuple[tuple[Path, ...] | str, MdocSignature | str]:
+    header, rows, repeated = mdoc_rows(text)
+    movie_issue = 'Duplicate MDOC SubFramePath.' if 'SubFramePath' in repeated else ''
+    record_issue = next((f'Duplicate MDOC {key}.' for key in reversed(repeated) if key != 'SubFramePath'), '')
     movies = tuple(recorded_path(row['SubFramePath'], base) for _, row in rows if row.get('SubFramePath'))
     if sorted(z for z, _ in rows) != list(range(len(rows))):
         movie_issue = 'Duplicate or missing MDOC ZValue indexes.'
@@ -208,15 +263,40 @@ def stack_reference(path: Path) -> Evidence[Path]:
         return Evidence('incomplete', issue=f'{path}: {exc}')
 
 
+#: Where a Warp project keeps its MDOC copies.
+WARP_MDOC_FOLDERS = ('mdocs', 'mdoc')
+
+
+def warp_mdoc_names(stem: str) -> tuple[str, str]:
+    return f'{stem}.mdoc', f'{stem}.mrc.mdoc'
+
+
 def warp_evidence(root: Path, stem: str) -> AcquisitionEvidence:
     movies = read_metadata(root/'tomostar'/f'{stem}.tomostar', parse_tomostar)
     if movies.state == 'absent':
         movies = read_metadata(root/'warp_tiltseries'/f'{stem}.xml', parse_warp_xml)
     # Current layout is plural. Retain the explicit local legacy "mdoc" copy too;
     # conflicting complete copies are kept as separate evidence, never first-wins.
-    mdocs = tuple(block for folder in ('mdocs', 'mdoc')
-                  for block in read_mdoc_evidence(root/folder/f'{stem}.mdoc').mdocs if block.state != 'absent')
+    mdocs = tuple(block for folder in WARP_MDOC_FOLDERS for block in _warp_mdoc_blocks(root, folder, stem))
     return AcquisitionEvidence((movies,), mdocs)
+
+
+def _warp_mdoc_blocks(root: Path, folder: str, stem: str) -> tuple[Evidence[MdocSignature], ...]:
+    """The MDOC copy of ``stem`` in one folder: ``<stem>.mdoc`` or ``<stem>.mrc.mdoc``.
+
+    WarpTools ``ts_import`` names a tilt series after ``<stem>.mrc.mdoc``. When
+    both names are in one folder, the app does not choose between them: the
+    block is incomplete, so link step C stops with that reason (Warp format
+    review D5, 21 November 2026).
+    """
+    names = warp_mdoc_names(stem)
+    found = {name: tuple(block for block in read_mdoc_evidence(root/folder/name).mdocs if block.state != 'absent')
+             for name in names}
+    present = [name for name in names if found[name]]
+    if len(present) > 1:
+        return (Evidence('incomplete', issue=f'{folder}/{names[0]} and {folder}/{names[1]} both exist. '
+                                             'The app does not choose between them.'),)
+    return tuple(block for name in present for block in found[name])
 
 
 def reconstruction_evidence(output: Path) -> AcquisitionEvidence:

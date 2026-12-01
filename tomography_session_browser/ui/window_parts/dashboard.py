@@ -221,7 +221,8 @@ class DashboardInteraction(QObject):
             return
 
         self.parts.navigation.open_resolved_destination(
-            target, message=f"Opened {entity_display_label_singular(destination)} {self.parts.scopes.label_for(target)} in the {destination} tab.")
+            target, message=f"Opened {entity_display_label_singular(destination)} {self.parts.scopes.label_for(target)} in the {destination} tab.",
+            arrival=self.parts.navigation.batch_arrival_for(target))
 
 
     def on_dashboard_plot_point_clicked(self, tilt_series_id: str, frame_index: object = None) -> None:

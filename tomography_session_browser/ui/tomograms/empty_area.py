@@ -38,8 +38,9 @@ class EmptyArea:
 
     def refresh(self) -> None:
         empty = not self.tab.payload.rows
-        self.tab.splitter.setVisible(not empty)
+        self.tab.canvas_column.setVisible(not empty)
         self.panel.setVisible(empty)
+        self.tab.tags.column.sync_wanted()
         if not empty:
             return
         if self.last_payload is not self.tab.payload:
@@ -57,7 +58,7 @@ class EmptyArea:
             state = empty_processing_state()
         else:
             state = no_entities_state(scope_name="this scope", entity_label="tomograms")
-            state = replace(state, primary=EmptyStateAction("Load processing folder…", COMMAND_OPEN_SESSION))
+            state = replace(state, primary=EmptyStateAction("Load processing folder", COMMAND_OPEN_SESSION))
         if self.tab.captures.failures or self.tab.contact_sheet.pending is not None:
             state = replace(state, secondary=state.secondary + (EmptyStateAction("All captures · Review", "capture_history"),))
         if state != self.last_state:

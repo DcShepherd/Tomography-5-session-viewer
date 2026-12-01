@@ -120,7 +120,8 @@ def prepare_tomogram_tab(workspace: Workspace, scope: Scope) -> PreparedTomogram
     if not rows and any(source.tomograms for source in workspace.processing_sources) and not (
             isinstance(scope, ProjectTreeGroup) and scope.processing_source is not None):
         choices = tuple(ProcessingScopeChoice(group.key, group.display_name, len(workspace.tomograms(group)))
-                        for group in workspace.project_groups if group.processing_source is not None)
+                        for group in workspace.project_groups if group.processing_source is not None
+                        and not workspace.tomogram_placement.fully_placed(group.processing_source))
         all_items = tuple(item for source in workspace.processing_sources for item in source.tomograms)
         explanations = tuple(f'{item.name}: {workspace.tomogram_links[item.id].explanation}' + (
             ' Its parent is outside this scope.' if workspace.tomogram_links[item.id].status == 'resolved' else '')

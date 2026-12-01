@@ -16,15 +16,15 @@ from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QWidget
 from tomography_session_browser.presentation.design_tokens import SPACE_L
 from tomography_session_browser.presentation.report_scope import ReportScope
 
-TOMOGRAMS_HELP = "Adds a Tomograms section to each dataset."
-SLICES_HELP = "Adds one image for each linked tomogram."
-FOLDER_SLICES_HELP = "Adds one image for each tomogram."
-NO_SELECTION = "Not available: tick a dataset first."
-NO_TOMOGRAM_OPTION = "Not available: include linked tomograms first."
-NO_DATASET_TOMOGRAMS = "Not available: the ticked folders have no tomograms for the selected datasets."
-NO_LINKED_TOMOGRAMS = "Not available: the report has no linked tomograms."
-NO_FOLDER_TOMOGRAMS = "Not available: the ticked folders have no tomograms."
-NO_READABLE_HEADER = "Not available: the app cannot read a volume header in this report."
+TOMOGRAMS_HELP = "Adds a Tomograms section to each dataset"
+SLICES_HELP = "Adds one image for each linked tomogram"
+FOLDER_SLICES_HELP = "Adds one image for each tomogram"
+NO_SELECTION = "Not available: tick a dataset first"
+NO_TOMOGRAM_OPTION = "Not available: include linked tomograms first"
+NO_DATASET_TOMOGRAMS = "Not available: the ticked folders have no tomograms for the selected datasets"
+NO_LINKED_TOMOGRAMS = "Not available: the report has no linked tomograms"
+NO_FOLDER_TOMOGRAMS = "Not available: the ticked folders have no tomograms"
+NO_READABLE_HEADER = "Not available: the app cannot read a volume header in this report"
 FREEZE_FAILED = ("Not available: the app cannot read the tomogram and tag state. "
                  "You can still make acquisition reports.")
 

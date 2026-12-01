@@ -16,13 +16,14 @@ from tomography_session_browser.presentation.help_content import LocalBinding, I
 from collections.abc import Callable
 from weakref import ref
 
-from PySide6.QtCore import QEvent, QObject, QRect, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QColor, QHideEvent, QKeyEvent, QMouseEvent, QShowEvent
-from PySide6.QtWidgets import QApplication, QFrame, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 import shiboken6
 
 from tomography_session_browser.ui.motion import INTERRUPTING_INPUT, PanelSlide
 from tomography_session_browser.ui.theme import current_palette
+from tomography_session_browser.ui.widgets.panel_holder import PanelHolder
 
 #: The drawer takes over when docking the panel would leave the page less
 #: than this (the viewer's list plus an image worth looking at).
@@ -79,10 +80,11 @@ class WatchedGeometry(QObject):
         return False
 
 
-class PanelDrawer(QFrame):
+class PanelDrawer(PanelHolder):
     """A frame at either edge that slides over the page.
 
-    ``hold`` puts the panel in it and ``release`` gives the panel back.
+    ``hold`` puts the panel in it and ``release`` gives the panel back
+    (``PanelHolder``, shared with the stacked Context).
     ``open_drawer`` and ``close_drawer`` slide a picture of it (plan F5.2's
     ``PanelSlide``). The live drawer is in place throughout opening, so input
     reaches its controls immediately and dismisses the picture; input on the
@@ -94,19 +96,13 @@ class PanelDrawer(QFrame):
     escape_pressed = Signal()
 
     def __init__(self, parent: QWidget, *, name: str = "Context", from_left: bool = False) -> None:
-        super().__init__(parent)
-        self.setObjectName(f"{name.lower()}Drawer")
+        # The left border (the style sheet's) separates it from the page.
+        super().__init__(parent, object_name=f"{name.lower()}Drawer",
+                         margins=(0 if from_left else 1, 0, 1 if from_left else 0, 0), hidden=False)
         self.setAccessibleName(f"{name} panel")
         self.setAccessibleDescription(f"{name} panel over the page")
         self._from_left = from_left
         self._previous_focus: ref[QWidget] | None = None
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        layout = QVBoxLayout(self)
-        # The left border (the style sheet's) separates it from the page.
-        layout.setContentsMargins(0 if from_left else 1, 0, 1 if from_left else 0, 0)
-        layout.setSpacing(0)
-        self._panel: QWidget | None = None
-        self._rect = QRect()
         self._open = False
         self._slide: PanelSlide | None = None
         #: What the drawer must stay beneath when it rises (the loader).
@@ -115,19 +111,6 @@ class PanelDrawer(QFrame):
         #: Input on it turns a slide round rather than finishing it.
         self.toggle_control: Callable[[], QWidget | None] | None = None
         self.hide()
-
-    # -- the panel -------------------------------------------------------------
-
-    def hold(self, panel: QWidget) -> None:
-        self._panel = panel
-        self.layout().addWidget(panel)
-        panel.show()
-
-    def release(self) -> QWidget | None:
-        panel, self._panel = self._panel, None
-        if panel is not None:
-            self.layout().removeWidget(panel)
-        return panel
 
     # -- placing and sliding ---------------------------------------------------
 
@@ -140,10 +123,6 @@ class PanelDrawer(QFrame):
     @property
     def sliding(self) -> bool:
         return self.slide is not None
-
-    def place(self, rect: QRect) -> None:
-        self._rect = QRect(rect)
-        self.setGeometry(self._rect)
 
     def finish_transition(self) -> None:
         """Reveal the committed live layout before replacing panel content."""

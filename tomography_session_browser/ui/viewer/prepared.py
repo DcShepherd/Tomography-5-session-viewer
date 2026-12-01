@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from tomography_session_browser.domain.identity import entity_key_text
 from tomography_session_browser.domain.markers import ImageMarker
+from tomography_session_browser.presentation.viewer_items import has_list_status
 from tomography_session_browser.domain.status import RowStatus
 from tomography_session_browser.presentation.viewer_tabs import PreparedViewerTab, VIEWER_TAB_SOURCES
 from tomography_session_browser.presentation.tab_keys import TabKey
@@ -23,7 +24,9 @@ def install_prepared_raster(
     auto_load_preview: bool,
     restore_state: ViewerViewState | None,
 ) -> None:
-    def status_for(value: Any) -> ItemListStatus:
+    def status_for(value: Any) -> ItemListStatus | None:
+        if not has_list_status(value):
+            return None
         return payload.statuses.get(
             entity_key_text(value), ItemListStatus(status=RowStatus.UNKNOWN, summary=""))
 

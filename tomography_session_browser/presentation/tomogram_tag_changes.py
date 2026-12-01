@@ -171,7 +171,7 @@ def review_total(rows: tuple[AcceptanceRow, ...]) -> str:
     if unverified:
         subject = str(unverified) if changed else count_phrase(unverified, "tomogram")
         parts.append(f"{subject} could not be checked")
-    return " · ".join((*parts, "Review…")) if parts else ""
+    return " · ".join((*parts, "Review")) if parts else ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -20,27 +20,28 @@ import math
 from pathlib import Path
 import struct
 
-from tomography_session_browser.domain.folder_type import TypeFoundBy, UndecidedFile
+from tomography_session_browser.domain.folder_type import TypeFoundBy, UndecidedFile, WarpDenoised
 from tomography_session_browser.domain.identity import path_identity_key
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.domain.tomograms import SELECTED_VOLUMES, WARP_OUTPUT, ProcessingSource, Tomogram
 from tomography_session_browser.parsers.path_utils import natural_key
 from tomography_session_browser.parsers.volume_header import (
-    CLOUD_ONLY_FILE_WARNING, fingerprint, is_cloud_placeholder, read_volume, records_volume,
+    CLOUD_ONLY_FILE_WARNING, read_volume, records_volume,
 )
 from tomography_session_browser.parsers.warp_intake import (
-    VOLUME_NAME, VOLUME_SUFFIXES, holds_other_warp_output, is_warp_source, load_warp_output,
-    load_warp_source, unproven_warp_output, volume_problem, warp_project_of, warp_volume_problem,
+    VOLUME_NAME, holds_other_warp_output, is_warp_source, load_warp_output, load_warp_source,
+    unproven_warp_output, volume_files, volume_problem, warp_project_of, warp_volume_problem,
 )
 from tomography_session_browser.parsers.acquisition_evidence import reconstruction_evidence
 from tomography_session_browser.domain.recorded_metrics import ProcessingEvidence
-from tomography_session_browser.parsers.imod_commands import literal_path, parameter, standard_input
+from tomography_session_browser.parsers.imod_commands import literal_path, parameter, read_command, standard_input
+from tomography_session_browser.parsers.project_stacks import imod_stacks
 from tomography_session_browser.parsers.recorded_metrics import read_alignment_offer, read_imod_processing_evidence
 from tomography_session_browser.parsers.reconstruction_intake import has_reconstructions, load_reconstructions
 from tomography_session_browser.parsers.scipion_jobs import ScipionJob, processing_root, scipion_job
 
 IMOD_COMMANDS = ("tilt.com", "tilta.com", "tiltb.com")
 ARETOMO_HALF_SETS = ("_evn_vol.mrc", "_odd_vol.mrc")
-METADATA_LIMIT = 1024 * 1024
 #: The owner's wording (D2, 20 November 2026).
 WARP_PROJECT_NOT_FOUND = ("This folder has Warp output, but its Warp project folder was not found. "
                           "Choose the Warp project folder.")
@@ -155,14 +156,9 @@ def has_warp_output(path: Path) -> bool:
     """
     if _has_acquisition_record(path) or holds_other_warp_output(path):
         return False
-    try:
-        entries = list(path.iterdir())
-    except OSError:
-        return False
-    for entry in entries:
+    for entry in volume_files(path, VOLUME_NAME):
         try:
-            if (entry.suffix.lower() in VOLUME_SUFFIXES and VOLUME_NAME.fullmatch(entry.stem)
-                    and entry.is_file() and warp_volume_problem(entry) is None):
+            if warp_volume_problem(entry) is None:
                 return True
         except OSError:
             continue
@@ -209,33 +205,25 @@ def processing_pipelines(path: Path, *, selected: bool = False) -> tuple[str, ..
 
 
 def imod_output(command: Path, root: Path) -> Path:
-    before = fingerprint(command)
-    if is_cloud_placeholder(command):
-        raise ValueError("Cloud-only command file: make it available locally, then reload.")
-    if before.size > METADATA_LIMIT:
-        raise ValueError("Command file exceeds the metadata size limit.")
-    with command.open("rb") as stream:
-        data = stream.read(METADATA_LIMIT + 1)
-    if len(data) > METADATA_LIMIT or fingerprint(command) != before:
-        raise ValueError("Command file changed while being read. Reload the folder.")
-    values = standard_input(data.decode('utf-8-sig'), 'tilt')
+    values = standard_input(read_command(command), 'tilt')
     output = literal_path(parameter(values, 'OutputFile'), root)
     if output.suffix.lower() not in (".mrc", ".rec", ".map"):
         raise ValueError("OutputFile is outside this folder or is not a supported reconstruction file.")
     return output
 
 
-def load_processing_source(path: Path, *, selected: bool = False) -> ProcessingSource:
+def load_processing_source(path: Path, *, selected: bool = False, denoised: WarpDenoised | None = None) -> ProcessingSource:
     """Load a processing root; a recognised Scipion job also protects the job folder around it.
 
     ``selected``: the user selected tomograms for the folder's undecided files (rule 5).
+    ``denoised``: the user's denoised folder for a Warp project that has two (``load_warp_source``).
     """
     chosen = source_root(path)
-    source = _load_source(chosen.resolve(), selected)
+    source = _load_source(chosen.resolve(), selected, denoised)
     return source if scipion_job(chosen) is None else replace(source, job_root=chosen.parent.resolve())
 
 
-def _load_source(root: Path, selected: bool = False) -> ProcessingSource:
+def _load_source(root: Path, selected: bool = False, denoised: WarpDenoised | None = None) -> ProcessingSource:
     pipelines = processing_pipelines(root, selected=selected)
     if len(pipelines) != 1:
         raise ValueError("Choose one processing folder with unambiguous Warp, IMOD, AreTomo3 or reconstruction metadata.")
@@ -245,7 +233,7 @@ def _load_source(root: Path, selected: bool = False) -> ProcessingSource:
         assert job is not None
         return load_alignment_job(root, job)
     if pipeline == "Warp":
-        return load_warp_source(root)
+        return load_warp_source(root, denoised=denoised)
     if pipeline == 'Reconstructions':
         return load_reconstructions(root)
     if pipeline == WARP_OUTPUT:
@@ -254,7 +242,12 @@ def _load_source(root: Path, selected: bool = False) -> ProcessingSource:
         return load_selected_volumes(root)
     issues: list[str] = []
     outputs: set[Path] = set()
+    stacks: tuple[ProjectStack, ...] = ()
     if pipeline == "IMOD":
+        # Inside a Warp project, the stack and its angle files are Warp's: the project offers them.
+        if not any(is_warp_source(parent) for parent in root.parents):
+            stacks, stack_issues = imod_stacks(root)
+            issues += stack_issues
         for name in IMOD_COMMANDS:
             command = root / name
             if not command.is_file():
@@ -282,7 +275,7 @@ def _load_source(root: Path, selected: bool = False) -> ProcessingSource:
             issues.append(f"{output.name}: {exc}")
     if not tomograms:
         issues.append("No readable reconstruction files were found in the supported output layout.")
-    return ProcessingSource(key, root.name, root, tuple(tomograms), pipeline, tuple(issues))
+    return ProcessingSource(key, root.name, root, tuple(tomograms), pipeline, tuple(issues), stacks=stacks)
 
 
 def load_alignment_job(root: Path, job: ScipionJob) -> ProcessingSource:

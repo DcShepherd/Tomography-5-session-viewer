@@ -23,7 +23,9 @@ from typing import Generic, Protocol, TypeVar, runtime_checkable
 
 from tomography_session_browser.domain.display_names import count_phrase
 from tomography_session_browser.domain.enums import SessionKind
-from tomography_session_browser.domain.folder_type import FolderQuestion, ReadAs
+from tomography_session_browser.domain.folder_type import (
+    Answer, DenoisedQuestion, FolderQuestion, Question, ReadAs, WarpDenoised,
+)
 from tomography_session_browser.domain.identity import path_identity_key
 from tomography_session_browser.parsers.processing_intake import refusal_reason, source_root
 
@@ -43,6 +45,22 @@ TYPE_NOT_SELECTED_REASON = "You did not select the type of its MRC files"
 SELECT_AFTER_RELEASE = "Select after you release"
 #: The words for a selection in a row or a Context line ("Read as: tomograms · your selection").
 READ_AS_WORDS = {ReadAs.TOMOGRAMS: "tomograms", ReadAs.TILT_SERIES: "tilt series"}
+#: A row's note for a Warp project whose two denoised folders hold tomograms (Warp format review D3).
+TWO_DENOISED_FOLDERS = "The project has two denoised folders."
+#: The receipt's reason for a Warp project whose denoised folder was not selected (the load stopped first).
+DENOISED_NOT_SELECTED_REASON = "You did not select its denoised folder"
+
+
+def denoised_line(folder: WarpDenoised) -> str:
+    """The kept denoised folder, as a row and Context say it (D3)."""
+
+    return f"Denoised: {folder} · your selection"
+
+
+def unanswered_reason(question: Question) -> str:
+    """The receipt's reason for a folder whose question the load did not ask (it stopped first)."""
+
+    return DENOISED_NOT_SELECTED_REASON if isinstance(question, DenoisedQuestion) else TYPE_NOT_SELECTED_REASON
 
 
 class FolderRefused(ValueError):
@@ -94,10 +112,10 @@ class DroppedFolder:
     parent_folder: str | None = None
     #: Overrides the status's usual reason (an unreadable folder).
     note: str = ""
-    #: How many MRC files no record decides, with no selection kept: the load asks (rule 5).
-    asks: int = 0
-    #: The user's kept selection for such a folder (owner D8 a).
-    selection: ReadAs | None = None
+    #: What the load asks before it reads the folder, with no answer kept (rule 5, D3).
+    question: Question | None = None
+    #: The user's kept answer that decides how the folder loads (owner D8 a, D3).
+    kept: Answer | None = None
 
     @property
     def name(self) -> str:
@@ -112,10 +130,16 @@ class DroppedFolder:
         return self.status not in (FolderCheck.READY, FolderCheck.UNCHECKED)
 
     @property
+    def will_ask(self) -> bool:
+        """The load asks about this folder in a pop-up (rule 5, or D3): the row takes the warning tone."""
+
+        return self.question is not None
+
+    @property
     def badge(self) -> str:
         """The project tree's badge for what this folder holds, if known."""
 
-        if self.asks:
+        if isinstance(self.question, FolderQuestion):
             return "?"
         if self.kind == SessionKind.PROCESSING:
             return "PR"
@@ -127,7 +151,7 @@ class DroppedFolder:
 
     @property
     def kind_label(self) -> str:
-        if self.asks:
+        if self.will_ask:
             return "Select at load"
         if self.kind == SessionKind.PROCESSING:
             return "Processing folder"
@@ -147,13 +171,15 @@ class DroppedFolder:
 
     @property
     def type_note(self) -> str:
-        """What the row says about a folder whose MRC files no record decides; empty for others."""
+        """What the row says about the load's question for the folder, or about its kept answer; empty for neither."""
 
-        if self.asks:
-            return f"The app cannot find the type of {count_phrase(self.asks, 'file')}."
-        if self.selection is not None:
-            return f"Read as: {READ_AS_WORDS[self.selection]} · your selection"
-        return ""
+        if isinstance(self.question, FolderQuestion):
+            return f"The app cannot find the type of {count_phrase(len(self.question.files), 'file')}."
+        if self.question is not None:
+            return TWO_DENOISED_FOLDERS
+        if isinstance(self.kept, WarpDenoised):
+            return denoised_line(self.kept)
+        return f"Read as: {READ_AS_WORDS[self.kept]} · your selection" if self.kept is not None else ""
 
     @property
     def reason(self) -> str:
@@ -175,11 +201,11 @@ class DroppedFolder:
 
 @runtime_checkable
 class FolderTyping(Protocol):
-    """What the check asks the loader about MRC files that no record decides (``SessionLoader``)."""
+    """What the check asks the loader about the folders that a load asks about (``SessionLoader``)."""
 
-    def question(self, path: str | Path) -> FolderQuestion | None: ...
+    def question(self, path: str | Path) -> Question | None: ...
 
-    def kept_selection(self, path: str | Path) -> ReadAs | None: ...
+    def kept_answer(self, path: str | Path) -> Answer | None: ...
 
 
 def folder_typing(loader: object) -> FolderTyping | None:
@@ -214,7 +240,8 @@ def check_folder(
 
     ``key`` is the path's ``source_key`` when the caller has it already; it is
     not worked out a second time. With ``read_as``, a folder whose MRC files no
-    record decides says that the load asks, or shows the kept selection.
+    record decides, or a Warp project with two denoised folders, says that the
+    load asks, or shows the kept selection.
     """
 
     path = Path(raw_path)
@@ -229,18 +256,17 @@ def check_folder(
         kind = classify(path)
         # The classifier says Unknown for a refused folder; the row says why.
         note = (refusal_reason(path) or "") if kind == SessionKind.UNKNOWN else ""
-        asks, selection = 0, None
+        question, kept = None, None
         if read_as is not None and kind != SessionKind.UNKNOWN:
             question = read_as.question(path)
-            asks = len(question.files) if question is not None else 0
-            selection = None if question is not None else read_as.kept_selection(path)
+            kept = read_as.kept_answer(path) if question is None else None
     except OSError:
         return DroppedFolder(text, FolderCheck.NOT_A_SESSION, note=UNREADABLE_REASON)
     if kind == SessionKind.UNKNOWN:
         return DroppedFolder(text, FolderCheck.NOT_A_SESSION, kind=kind, note=note)
     if (source_key(path) if key is None else key) in loaded_keys:
         return DroppedFolder(text, FolderCheck.ALREADY_LOADED, kind=kind)
-    return DroppedFolder(text, FolderCheck.READY, kind=kind, asks=asks, selection=selection)
+    return DroppedFolder(text, FolderCheck.READY, kind=kind, question=question, kept=kept)
 
 
 @dataclass(frozen=True)

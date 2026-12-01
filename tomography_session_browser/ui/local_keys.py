@@ -27,6 +27,7 @@ LOCAL_KEY_MODULES = {
     'widgets.smooth_tree': frozenset(TabKey),
     'widgets.status_tile_grid': frozenset((TabKey.SESSION,)),
     'viewer.list_pane': frozenset(VIEWER_TAB_KEYS),
+    'viewer.list_chrome': frozenset(VIEWER_TAB_KEYS),
     'tomograms.tags.entry': frozenset((TabKey.TOMOGRAMS,)),
     'tomograms.tags.panel': frozenset((TabKey.TOMOGRAMS,)),
     'tomograms.tags.change_review': frozenset((TabKey.TOMOGRAMS,)),

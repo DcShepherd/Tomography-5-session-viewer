@@ -32,6 +32,7 @@ from tomography_session_browser.ui.dashboard_host import (
 from tomography_session_browser.ui.viewer.viewer_tab import ViewerTab
 from tomography_session_browser.ui.tomograms.tab import TomogramTab
 from tomography_session_browser.ui.shell.side_column import SideColumn
+from tomography_session_browser.ui.shell.work_area import WorkArea
 from tomography_session_browser.ui.branding import (
     TitleBarLockup,
 )
@@ -76,6 +77,7 @@ if TYPE_CHECKING:
     from tomography_session_browser.ui.window_parts.scopes import ScopeQueries
     from tomography_session_browser.ui.window_parts.dashboard import DashboardInteraction
     from tomography_session_browser.ui.window_parts.project import ProjectActions
+    from tomography_session_browser.ui.window_parts.project_stacks import ProjectStackActions
     from tomography_session_browser.ui.window_parts.history import HistoryController
     from tomography_session_browser.ui.window_parts.context import ContextController
     from tomography_session_browser.ui.window_parts.viewers import ViewerCoordinator
@@ -117,6 +119,7 @@ class WindowUi:
     session_dashboard: SessionDashboard
     status_runtime: QWidget
     tabs: QTabWidget
+    work_area: WorkArea
     theme_action: QAction
     toast: Toast
     tree: QTreeWidget
@@ -132,6 +135,7 @@ class WindowParts:
     from tomography_session_browser.ui.window_parts.tag_projects import TagProjects
     tag_projects: TagProjects
     link_review: LinkReviewController
+    project_stacks: ProjectStackActions
     shell: WindowShell
     loading: SessionLoading
     scopes: ScopeQueries

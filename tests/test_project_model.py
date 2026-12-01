@@ -1026,7 +1026,7 @@ def test_dashboard_scope_returns_to_parent_session_after_tilt_list_selection(tmp
     # S1 contract change: an incompatible filter is cleared on arrival rather
     # than leaving a single unhidden row behind a count of 0.
     assert viewer.query() == ""
-    assert viewer.parts.list_pane.filter_bar.segment(None).text() == f"All {viewer.parts.list_pane.rows.counts()[1]:,}"
+    assert viewer.parts.list_pane.filter_bar.segment_count(None) == viewer.parts.list_pane.rows.counts()[1]
     assert window.state.dashboard.dashboard_highlighted_tilt_series_id == tilts[1].id
     assert bool(tilt_item.data(0, HIGHLIGHT_ROLE))
 

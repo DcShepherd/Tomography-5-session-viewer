@@ -7,8 +7,10 @@ from typing import Literal
 
 from tomography_session_browser.domain.identity import entity_key_text
 from tomography_session_browser.domain.models import TiltSeries
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.domain.recorded_metrics import RecordedMetric
 from tomography_session_browser.domain.tomograms import ProcessingSource, Tomogram, Volume
+from tomography_session_browser.presentation.stack_choice import NOT_LINKED
 from tomography_session_browser.presentation.recorded_metrics import Ambiguous, display_factor, metric_number, single_metric
 from tomography_session_browser.presentation.tomogram_calibration import open_warnings
 from tomography_session_browser.presentation.volume_formatting import file_size, mode_text, per_axis_text, triple
@@ -61,10 +63,32 @@ class ValueTile:
     values: tuple[ContextValue, ...]
 
 
+def _name_in_sentence(label: str) -> str:
+    """``Mean defocus`` → ``mean defocus``; an acronym such as ``CTF fit`` keeps its capitals."""
+
+    return label if label[1:2].isupper() else label[:1].lower() + label[1:]
+
+
+def recorded_tiles(tiles: tuple[ValueTile, ...]) -> tuple[ValueTile, ...]:
+    """The tiles with something to show: a recorded, ambiguous, unresolved or absent value."""
+
+    return tuple(tile for tile in tiles if not all(value.state == 'not_recorded' for value in tile.values))
+
+
+def not_recorded_line(tiles: tuple[ValueTile, ...]) -> str:
+    """One line naming the values not recorded (polish batch 8, B4), or '' when every one is."""
+
+    names = [_name_in_sentence(tile.label) for tile in tiles
+             if tile.values and all(value.state == 'not_recorded' for value in tile.values)]
+    return 'Not recorded: ' + ', '.join(names) if names else ''
+
+
 @dataclass(frozen=True, slots=True)
 class ContextFile:
     label: str
     path: Path
+    #: What the row shows for the path; empty shows the path's own name.
+    name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +96,8 @@ class ParentContext:
     label: str
     explanation: str
     target_key: str | None = None
+    #: The target is a tilt stack of the tomogram's own project, not a session series.
+    project_stack: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +173,7 @@ def metric_tile(item: Tomogram, source: ProcessingSource | None, label: str,
 def tomogram_context(item: Tomogram, volume: Volume | None, link: TomogramLink | None,
                      override: float | None = None, *, source: ProcessingSource | None = None,
                      parents: tuple[TiltSeries, ...] = (), alignment: AlignmentLink | None = None,
-                     denoising: DenoisingLink | None = None) -> TomogramContext:
+                     denoising: DenoisingLink | None = None, stack: ProjectStack | None = None) -> TomogramContext:
     # A stale widget must not lend another row's volume or calibration.
     if source is not None and source.id != item.source_id:
         source = None
@@ -159,11 +185,15 @@ def tomogram_context(item: Tomogram, volume: Volume | None, link: TomogramLink |
         'Ambiguous' if link and link.status == 'ambiguous' else 'Unresolved',
         link.explanation + (' The recorded parent is not uniquely available in the loaded project.'
                             if link.status == 'resolved' else '') if link else 'No parent link has been recorded.')
+    if stack is not None and (link is None or link.status != 'resolved'):
+        # Ambiguous evidence stays stated. Without any, the stack is the answer.
+        explanation = link.explanation if link is not None and link.status == 'ambiguous' else NOT_LINKED
+        parent = ParentContext(f'{stack.name} · Project stack', explanation, entity_key_text(stack), project_stack=True)
     specs = (
         ('Thickness', (('warp.ctf_specimen_thickness', 'Warp CTF estimate'), ('imod.tomopitch.specimen_thickness', 'IMOD positioning'))),
         ('Residual', (('imod.tiltalign.mean', 'Mean residual'),)),
         ('CTF fit', (('warp.ctf_resolution', 'CTF fit'),)),
-        ('Defocus', (('warp.ctf.defocus', 'Defocus'),)),
+        ('Mean defocus', (('warp.ctf.defocus', 'Mean defocus'),)),
         ('Astigmatism', (('warp.ctf.defocus_delta', 'Astigmatism delta'),)),
     )
     lent = alignment.offer if alignment is not None and alignment.status == 'confirmed' else None
@@ -229,4 +259,4 @@ def alignment_action(link: AlignmentLink | None) -> AlignmentAction | None:
         return None
     if link.status == 'confirmed':
         return AlignmentAction(link.explanation, 'Unlink', 'unlink')
-    return AlignmentAction(link.explanation, 'Confirm by name…', 'confirm')
+    return AlignmentAction(link.explanation, 'Confirm by name', 'confirm')

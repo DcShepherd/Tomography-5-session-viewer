@@ -37,6 +37,7 @@ from tomography_session_browser.domain.models import (
     Session,
     TiltSeries,
 )
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.presentation.navigation_context import (
     NavigationContext,
 )
@@ -106,6 +107,8 @@ class ScopeQueries(QObject):
             TabKey.BATCH_POSITION: len(self.state.review.workspace.entities(EntityKind.BATCH_POSITION, context)) if self.state.review.workspace.sessions else 0,
             TabKey.TILT_SERIES: len(self.state.review.workspace.entities(EntityKind.TILT_SERIES, context)) if self.state.review.workspace.sessions else 0,
         }
+        # The tab lists these too. Every other count is of session series only.
+        counts[TabKey.TILT_SERIES] += len(self.state.review.workspace.project_stacks(context))
         counts[TabKey.TOMOGRAMS] = len(self.state.review.workspace.tomograms(context))
         return counts
 
@@ -266,7 +269,7 @@ class ScopeQueries(QObject):
             return value.label
         if isinstance(value, Overview):
             return format_overview_display_name(value.name)
-        if isinstance(value, SearchMap | TiltSeries):
+        if isinstance(value, SearchMap | TiltSeries | ProjectStack):
             return value.name
         if isinstance(value, SearchTile):
             return format_search_tile_display_name(value.name, value.search_map_name)

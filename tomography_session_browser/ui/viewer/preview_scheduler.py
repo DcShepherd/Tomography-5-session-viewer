@@ -8,7 +8,7 @@ import time
 from typing import Callable
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QImage, QImageReader
-from tomography_session_browser.parsers.mrc_parser import MrcPreviewSource
+from tomography_session_browser.parsers.mrc_parser import MrcPreviewSource, is_mrc_stack_path
 from tomography_session_browser.parsers.volume_header import is_cloud_placeholder
 from tomography_session_browser.ui.viewer.preview_cache import (
     CachedPreview,
@@ -75,7 +75,7 @@ def decode_preview(key: PreviewKey, *, thumbnail: bool = False) -> PreviewResult
     cached = cache.get(fingerprint)
     if cached is not None:
         return PreviewResult(fingerprint, cached)
-    if path.suffix.lower() == ".mrc":
+    if is_mrc_stack_path(path):
         source = MrcPreviewSource(path)
         preview = source.get_frame_preview(index, max_size=size)
         image = QImage()

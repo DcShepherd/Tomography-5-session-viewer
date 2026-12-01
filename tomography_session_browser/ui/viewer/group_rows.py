@@ -7,6 +7,8 @@ a status. Colours come from the palette, so both themes follow the stylesheet.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from PySide6.QtCore import QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QStyleOptionViewItem, QTreeWidgetItem
@@ -20,6 +22,9 @@ from tomography_session_browser.ui.viewer.constants import (
     LIST_DIVIDER_LABEL_HEIGHT_PX,
     LIST_GROUP_HEADER_HEIGHT_PX,
     LIST_GROUP_SHOWN_ROLE,
+    LIST_ROW_HEIGHT_PX,
+    LIST_ROW_SINGLE_HEIGHT_PX,
+    LIST_SUMMARY_ROLE,
     VIEWER_ENTRY_ROLE,
 )
 
@@ -39,6 +44,22 @@ def group_row_height(entry: Entry) -> int:
 
 def group_row_size(entry: Entry, width: int) -> QSize:
     return QSize(width, group_row_height(entry))
+
+
+def object_row_height(has_summary: bool) -> int:
+    """An object row: two lines with a summary, one without."""
+
+    return LIST_ROW_HEIGHT_PX if has_summary else LIST_ROW_SINGLE_HEIGHT_PX
+
+
+def list_rows_height(rows: Iterable[QTreeWidgetItem]) -> int:
+    """Every row's fixed height, added up: what the list needs to show them all."""
+
+    total = 0
+    for row in rows:
+        entry = row.data(0, VIEWER_ENTRY_ROLE)
+        total += group_row_height(entry) if entry is not None else object_row_height(bool(row.data(0, LIST_SUMMARY_ROLE)))
+    return total
 
 
 def header_count_text(header: GroupHeader, shown: int) -> str:

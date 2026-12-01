@@ -33,7 +33,9 @@ def available_tab_keys(counts: Mapping[str, int], *, has_sources: bool,
     if not has_sources:
         return frozenset((TabKey.SESSION,))
     if processing_only:
-        return frozenset((TabKey.SESSION, TabKey.TOMOGRAMS))
+        # A project that holds tilt stacks also shows them.
+        stacks = (TabKey.TILT_SERIES,) if counts.get(TabKey.TILT_SERIES, 0) else ()
+        return frozenset((TabKey.SESSION, *stacks, TabKey.TOMOGRAMS))
     acquisition_tabs = VIEWER_TAB_KEYS[1:]
     if counts.get(TabKey.ATLAS, 0) > 0 and all(counts.get(key, 0) == 0 for key in acquisition_tabs):
         return frozenset((TabKey.SESSION, TabKey.ATLAS, TabKey.TOMOGRAMS)) if counts.get(TabKey.TOMOGRAMS, 0) else frozenset((TabKey.SESSION, TabKey.ATLAS))

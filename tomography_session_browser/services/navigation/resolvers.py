@@ -17,6 +17,7 @@ from tomography_session_browser.domain.models import (
     SearchTile,
     TiltSeries,
 )
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.domain.status import ValidationStatus
 from tomography_session_browser.services.batch_inference import inferred_batch_label_for_tilt
 from tomography_session_browser.services.entity_links import (
@@ -97,7 +98,7 @@ def tab_label_for_object(value: Any) -> str | None:
         return "Search"
     if isinstance(value, BatchPosition):
         return "Batch position"
-    if isinstance(value, TiltSeries):
+    if isinstance(value, TiltSeries | ProjectStack):
         return "Tilt series"
     return None
 
@@ -152,7 +153,7 @@ def resolve_exposure_tilt_series(
             return ExposureTiltSeriesResolution(
                 selected,
                 explicit.target,
-                "Jump to the tilt series associated with this exposure area.",
+                "Open the tilt series associated with this exposure area.",
                 resolution=explicit,
             )
 
@@ -231,7 +232,7 @@ def _exposure_result_from_candidates(
         return ExposureTiltSeriesResolution(
             selected,
             resolution.target,
-            "Jump to the tilt series associated with this exposure area.",
+            "Open the tilt series associated with this exposure area.",
             resolution=resolution,
         )
     return ExposureTiltSeriesResolution(

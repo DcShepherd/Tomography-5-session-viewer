@@ -171,7 +171,7 @@ class ImagePreviewView(QGraphicsView):
 
     def render_current_view(self) -> tuple[QImage, float] | None:
         # A regroup's glyphs are still fading in; the picture shows them whole.
-        self.parts.marker_layer.dismiss_goo()
+        self.parts.marker_layer.motion.dismiss()
         return self.parts.preview_image.render_current_view()
 
     @property

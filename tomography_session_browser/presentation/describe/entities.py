@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 from tomography_session_browser.services.tilt_series_validation import validation_for
-from tomography_session_browser.domain.display_names import count_phrase
+from tomography_session_browser.domain.display_names import NOT_RECORDED, count_phrase
 from tomography_session_browser.parsers.atlas_parser import ATLAS_IMAGE_NOT_FOUND_WARNING
 from tomography_session_browser.domain.models import (
     Atlas,
@@ -47,7 +47,6 @@ from tomography_session_browser.presentation.describe.summary import (
     summary_lines,
 )
 from tomography_session_browser.presentation.formatting import (
-    angle_range_text,
     binning_text,
     format_duration_long,
     format_timestamp,
@@ -92,8 +91,9 @@ def describe_object(
     (``Workspace.tilt_validations``); without it, each series uses its own evidence.
 
     ``describes_page_item`` is true when the page beside the panel already
-    titles this item and carries its status pill, so the description leaves
-    out the ``Status`` row (design review B2.2). Everything else is the same.
+    titles this item and its list row (or one-row selector) carries its
+    status, so the description leaves out the ``Status`` row (design review
+    B2.2). Everything else is the same.
 
     ``read_times`` gives a session's folder the time the app read it (D16).
     ``selected_samples`` are the ids of samples whose session was read by the
@@ -128,7 +128,7 @@ def describe_object(
 def _emit_warnings_section(blocks: list[str], warnings: Iterable[str]) -> None:
     """Emit a ``Warnings:`` section, and nothing when there are no warnings.
 
-    An absent section is the quiet answer; the header's status pill and the
+    An absent section is the quiet answer; the list row's status and the
     dashboard carry the cases that need attention (design review F6).
     """
 
@@ -149,7 +149,11 @@ def _sample_description(sample: Sample, selected: frozenset[str] = frozenset()) 
 
 def _atlas_description(atlas: Atlas) -> str:
     metadata = first_metadata(atlas.metadata)
-    blocks: list[str] = ["Atlas"]
+    # No bare "Atlas" kind line (D9 V2.6, J13): the other kinds open with
+    # "Kind: name", which the panel drops under a title that names the item.
+    # An atlas has no name of its own to pair, so the bare line stayed under
+    # the "ATLAS" heading. The panel title and heading say what it is.
+    blocks: list[str] = []
     emit_section(
         blocks,
         "Summary",
@@ -245,9 +249,9 @@ def _search_tile_description(search_tile: SearchTile) -> str:
         blocks,
         "Summary",
         [
-            f"Search map: {search_tile.search_map_name or 'unknown'}",
-            f"Batch position: {search_tile.batch_position_name or 'unknown'}",
-            f"Tile index: {search_tile.tile_index if search_tile.tile_index is not None else 'unknown'}",
+            f"Search map: {search_tile.search_map_name or NOT_RECORDED}",
+            f"Batch position: {search_tile.batch_position_name or NOT_RECORDED}",
+            f"Tile index: {search_tile.tile_index if search_tile.tile_index is not None else NOT_RECORDED}",
             f"Acquisition time: {format_timestamp(search_tile.acquisition_time)}",
             *method_rows,
             f"Linked tilt series: {len(search_tile.linked_tilt_series_ids)}",
@@ -282,8 +286,8 @@ def _batch_position_description(
         [
             *status_rows,
             f"Recorded status: {batch_position.status or 'none'}",
+            # The linked tilt series count is the list row's (D9 V2.2).
             f"Exposure images: {len(batch_position.exposure_image_paths)}",
-            f"Linked tilt series: {len(batch_position.linked_tilt_series_ids)}",
         ],
     )
     emit_section(
@@ -313,23 +317,24 @@ def _tilt_series_description(
     with_status: bool = True,
 ) -> str:
     quality_lines = tilt_series_quality_lines(tilt_series, validation=validation)
+    # The per-series target beside the measured defocus (D9 V2.3).
+    quality_lines.append(f"Target defocus: {number_text(tilt_series.target_defocus, 'µm')}")
     validation_lines = tilt_series_validation_lines(tilt_series, validation=validation, with_status=with_status)
     blocks: list[str] = [f"Tilt series: {tilt_series.name}"]
     # The verdict and the rule behind it lead: a reviewer opens this panel to
     # learn why a series was flagged (design review R4).
     emit_section(blocks, "Validation", validation_lines)
+    # Say it once (D9 V2.3): the frame count is Validation's "Frames" row,
+    # the range is the header's fact, and the target defocus sits in Quality.
     emit_section(
         blocks,
         "Summary",
         [
-            f"Tilt images: {tilt_series.tilt_count or 'unknown'}",
-            f"Tilt range: {angle_range_text(tilt_series.tilt_range)}",
-            f"Tilt increment: {tilt_increment_text(tilt_series)}",
-            f"Pixel size: {tilt_pixel_size_text(tilt_series)}",
+            f"Tilt step: {tilt_increment_text(tilt_series)}",
+            f"Pixel size: {tilt_pixel_size_text(tilt_series, with_binning=False)}",
             f"Binning: {binning_text(tilt_series.binning)}",
-            f"Exposure time: {section_value_text(tilt_series, 'ExposureTime', 's')}",
-            f"Target defocus: {number_text(tilt_series.target_defocus, 'µm')}",
             f"Magnification: {section_value_text(tilt_series, 'Magnification')}",
+            f"Exposure time: {section_value_text(tilt_series, 'ExposureTime', 's')}",
             f"Acquisition time: {format_duration_long(series_duration_seconds(tilt_series))}",
         ],
     )
@@ -440,7 +445,7 @@ def _tilt_series_group_description(label: str, values: list[Any], grid_validatio
             f"Unknown: {outcome[ValidationStatus.UNKNOWN]}",
             f"Magnification: {common_section_value(tilt_series, 'Magnification')}",
             f"Tilt range: {combined_tilt_range_text(tilt_series)}",
-            f"Tilt increment: {common_tilt_increment(tilt_series)}",
+            f"Tilt step: {common_tilt_increment(tilt_series)}",
             f"Pixel size: {common_tilt_pixel_size(tilt_series)}",
             f"Binning: {common_binning(tilt_series)}",
             f"Exposure time: {common_section_value(tilt_series, 'ExposureTime', 's')}",

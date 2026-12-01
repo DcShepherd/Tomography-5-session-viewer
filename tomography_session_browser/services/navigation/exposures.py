@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from tomography_session_browser.domain.identity import canonical_entity_key
 from tomography_session_browser.domain.markers import ImageMarker, MarkerType
 from tomography_session_browser.domain.models import (
     BatchPosition,
@@ -287,9 +288,31 @@ def exact_exposure_marker(
     *,
     batch: BatchPosition | None,
 ) -> ImageMarker | None:
+    """The one exposure area drawn for ``tilt``; ``None`` for none or several."""
+
+    exact = exact_exposure_candidates(markers, tilt, batch=batch)
+    if len(exact) == 1:
+        return exact[0]
+    LOGGER.debug(
+        "no single exposure marker matched tilt=%s candidates=%s matches=%s",
+        tilt.name,
+        sorted(tilt_exposure_match_keys(tilt)),
+        [marker.id for marker in exact],
+    )
+    return None
+
+
+def exact_exposure_candidates(
+    markers: list[ImageMarker],
+    tilt: TiltSeries,
+    *,
+    batch: BatchPosition | None,
+) -> list[ImageMarker]:
+    """Every exposure area drawn for ``tilt``: one is a match, several a tie."""
+
     candidates = tilt_exposure_match_keys(tilt)
     if not candidates:
-        return None
+        return []
     exposure_markers = [
         marker
         for marker in markers
@@ -306,15 +329,7 @@ def exact_exposure_marker(
             marker for marker in exposure_markers
             if normalise_exposure_key(marker.metadata.get("area_name") or raw_marker_name(marker)) == "exposure"
         ]
-    if len(exact) == 1:
-        return exact[0]
-    LOGGER.debug(
-        "no single exposure marker matched tilt=%s candidates=%s matches=%s",
-        tilt.name,
-        sorted(candidates),
-        [marker.id for marker in exact],
-    )
-    return None
+    return exact
 
 
 def resolve_batch_for_exposure_marker(marker: ImageMarker, batch_positions: Iterable[BatchPosition]) -> NavigationResolution:
@@ -358,9 +373,11 @@ def search_map_ids_for_exposure_search(
 
 
 EXPOSURE_SEARCH_PROVENANCE = "exposure.search_tile"
-EXPOSURE_SEARCH_FOUND = "Jump to the search item associated with this exposure area."
-EXPOSURE_SEARCH_MISSING = "No linked search item found for this exposure area."
-EXPOSURE_SEARCH_AMBIGUOUS = "Several search items match this exposure area"
+EXPOSURE_SEARCH_FOUND = "Open the search tile associated with this exposure area."
+EXPOSURE_SEARCH_MISSING = "No linked search tile found for this exposure area."
+EXPOSURE_SEARCH_AMBIGUOUS = "Several search tiles match this exposure area"
+#: An exposure with no row of its own, drawn on the one image its batch's rows show.
+EXPOSURE_SEARCH_SHARED_PROVENANCE = "exposure.search_tile.shared_image"
 
 
 def search_tile_for_exposure_marker(
@@ -386,12 +403,18 @@ def resolve_search_tile_for_exposure_marker(
     source: Overview | SearchMap | None,
     search_maps: Iterable[SearchMap],
     search_tiles: Iterable[SearchTile],
+    drawn_on: Callable[[SearchTile], bool] | None = None,
 ) -> NavigationResolution:
     """The search tile an exposure marker was acquired from, or why there is none.
 
     Several tiles matching equally well is ``ambiguous``, with their IDs; no
     tile at all is ``unresolved``. The jump stays inert either way, but the
     reviewer is told which it is.
+
+    An exposure with no row of its own, whose batch's rows are all one image
+    file, resolves to that image when ``drawn_on`` confirms the exposure is
+    drawn on it once (divergence-register rule 6b). Rows on different files,
+    or an image that does not draw it, stay ``unresolved``.
     """
 
     search_map_ids = search_map_ids_for_exposure_search(source, batch, search_maps)
@@ -443,12 +466,62 @@ def resolve_search_tile_for_exposure_marker(
         # name: they belong to its other exposures. Nothing was recorded for
         # this one, which is unresolved, not a choice between them. This
         # holds for one tile too, when it records another exposure's name.
+        shared = _shared_image_row(candidates)
+        if shared is not None and drawn_on is not None and drawn_on(shared):
+            exposure = marker.metadata.get("area_name") or raw_marker_name(marker) or marker.label or marker.id
+            other = shared.metadata.get("ExposureDisplayName") or shared.metadata.get("ExposureAreaName") or shared.name
+            return navigable_resolution(
+                shared,
+                provenance=EXPOSURE_SEARCH_SHARED_PROVENANCE,
+                explanation=f"Exposure {exposure} linked to exposure {other} search tile.",
+            )
         others = ", ".join(sorted(str(tile.metadata.get("ExposureAreaName") or tile.name) for tile in candidates))
         return unresolved_resolution(
             provenance=EXPOSURE_SEARCH_PROVENANCE,
-            explanation=f"{EXPOSURE_SEARCH_MISSING} Its batch position's search items are for other exposures: {others}.",
+            explanation=f"{EXPOSURE_SEARCH_MISSING} Its batch position's search tiles are for other exposures: {others}.",
         )
     return _exposure_search_resolution(candidates)
+
+
+def _shared_image_row(candidates: list[SearchTile]) -> SearchTile | None:
+    """The row to open when every candidate row shows one image file, else None.
+
+    A tile is listed once per exposure acquired on it, so such rows are one
+    picture and one destination. The row opened is the batch's primary
+    exposure when there is exactly one, else the first by exposure name; the
+    image is the same either way.
+    """
+
+    if any(tile.image_path is None for tile in candidates):
+        return None
+    if len({canonical_entity_key(tile)[1] for tile in candidates}) != 1:
+        return None
+    primary = [tile for tile in candidates if tile.metadata.get("ExposureIsPrimary") is True]
+    if len(primary) == 1:
+        return primary[0]
+    return min(candidates, key=lambda tile: (
+        casefold_natural_key(str(tile.metadata.get("ExposureDisplayName") or tile.name)), tile.id,
+    ))
+
+
+def exposure_drawn_once(marker: ImageMarker, batch: BatchPosition, markers: Iterable[ImageMarker]) -> bool:
+    """Whether ``markers`` draw the exposure ``marker`` selects, as exactly one exposure.
+
+    Matched by exposure key within ``marker``'s batch; an exposure area and its
+    camera field are one exposure (``exposure_area_id``).
+    """
+
+    key = marker_exposure_match_key(marker)
+    if not key:
+        return False
+    matches = {
+        exposure_area_id(item)
+        for item in markers
+        if item.marker_type in {MarkerType.EXPOSURE_AREA, MarkerType.CAMERA_FOV}
+        and batch.id in {item.linked_object_id, item.metadata.get("batch_id")}
+        and marker_exposure_match_key(item) == key
+    }
+    return len(matches) == 1
 
 
 def _exposure_search_resolution(candidates: list[SearchTile]) -> NavigationResolution:

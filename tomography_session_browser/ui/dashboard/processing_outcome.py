@@ -16,6 +16,8 @@ from tomography_session_browser.ui.dashboard.common import CardBox, card_layout
 from tomography_session_browser.ui.dashboard.layout import FlowLayout, ResponsiveCardGrid
 from tomography_session_browser.ui.theme import TIER_PRIMARY, apply_tier
 from tomography_session_browser.ui.widgets.status_tile_grid import StatusTileGrid
+from tomography_session_browser.ui.icons import icon_size, set_themed_icon
+from tomography_session_browser.presentation.design_tokens import ICON_INFO
 
 
 def note(text: str, parent: QWidget) -> QLabel:
@@ -27,7 +29,9 @@ def note(text: str, parent: QWidget) -> QLabel:
 
 def info(text: str, parent: QWidget) -> QToolButton:
     button = link_button(parent=parent)
-    button.setText('ⓘ')
+    button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+    set_themed_icon(button, 'info', ICON_INFO)
+    button.setIconSize(icon_size(ICON_INFO))
     button.setAutoRaise(True)
     button.setToolTip(text)
     button.setAccessibleName('Explanation: ' + text)

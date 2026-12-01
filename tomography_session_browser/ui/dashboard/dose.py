@@ -1,8 +1,10 @@
 """Dose components for the dashboard."""
 from __future__ import annotations
 from tomography_session_browser.ui.dashboard.constants import LOGGER
+from tomography_session_browser.domain.display_names import NOT_RECORDED
 from PySide6.QtCore import QElapsedTimer, Qt
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QScrollArea, QTableView, QToolButton, QVBoxLayout, QWidget
+from tomography_session_browser.presentation.dashboard.coverage import missing_value_sentence
 from tomography_session_browser.presentation.dashboard.models import DashboardModel
 from tomography_session_browser.ui.widgets.dose_information_plot import DoseInformationScatterPlot
 from tomography_session_browser.presentation.design_tokens import SPACE_M, SPACE_S, SPACE_XXL
@@ -115,10 +117,15 @@ def build_dose_empty_card(model: DashboardModel) -> QWidget:
     dose_model = model.dose_information
     card = CardBox()
     layout = card_layout(card)
+    # The note below says that nothing has a dose, so the header adds no
+    # "85 of 85" line of its own when no tilt series has one (D9 V2.5).
+    missing = (
+        missing_value_sentence(dose_model.dose_tilt_series, dose_model.total_tilt_series, "dose")
+        if dose_model.dose_tilt_series
+        else None
+    )
     header, _badge = card_header(
-        "CAMERA DOSE",
-        f"{dose_model.dose_tilt_series:,} / {dose_model.total_tilt_series:,} tilt series",
-        "Tilt series with dose metadata / tilt series in this selection.",
+        "CAMERA DOSE", missing, "These tilt series have no dose metadata" if missing else None
     )
     layout.addLayout(header)
     note = QLabel(dose_model.note or "No frame-dose records were found in the MRC headers of this scope.")
@@ -138,19 +145,20 @@ def build_dose_information_card(dashboard: SessionDashboard, model: DashboardMod
     layout = card_layout(card)
 
     source = dose_model.source_label or "MRC frame metadata"
-    median_text = format_dose(dose_model.median_dose_e_per_angstrom2)
-    range_text = (
-        f"{format_dose(dose_model.min_dose_e_per_angstrom2)}–"
-        f"{format_dose(dose_model.max_dose_e_per_angstrom2)}"
-    )
+    median, low, high = (dose_model.median_dose_e_per_angstrom2, dose_model.min_dose_e_per_angstrom2,
+                         dose_model.max_dose_e_per_angstrom2)
+    median_text = NOT_RECORDED if median is None else format_dose(median)
+    range_text = NOT_RECORDED if low is None or high is None else f"{format_dose(low)}–{format_dose(high)}"
     # Match the Defocus Readout card heading shape (cardTitle + badge)
     # instead of the previous redundant "CAMERA DOSE PER IMAGE (e⁻/Å²)"
     # heading. A single subtitle carries the unit and metadata source,
     # mirroring the source subtitle on the Defocus Readout card.
+    # No line at full coverage; otherwise how many have no value (D9 V2.5).
+    missing = missing_value_sentence(dose_model.dose_tilt_series, dose_model.total_tilt_series, "dose")
     header, _badge = card_header(
         "CAMERA DOSE",
-        f"{dose_model.dose_tilt_series:,} / {dose_model.total_tilt_series:,} tilt series",
-        f"Tilt series with dose metadata / tilt series in this selection. Source: {source}",
+        missing,
+        f"These tilt series have no dose metadata. Source: {source}" if missing else None,
     )
     layout.addLayout(header)
     subtitle = QLabel(f"Per image, e⁻/Å² · {source}")

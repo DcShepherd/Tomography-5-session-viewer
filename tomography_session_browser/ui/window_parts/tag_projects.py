@@ -223,7 +223,7 @@ class TagProjects(QWidget):
             existing = None
         if existing and not existing.retired:
             if create:
-                self.issues[folder_key] = "A project already exists there. Choose a new Save As destination."
+                self.issues[folder_key] = "A project already exists there. Choose a new Save as destination."
                 self.changed.emit()
                 return
             if existing.project and tag_source(existing.project, folder):

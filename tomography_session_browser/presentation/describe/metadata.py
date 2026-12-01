@@ -5,7 +5,6 @@ from collections.abc import Iterable
 from statistics import median
 from typing import Any
 from tomography_session_browser.domain.coerce import float_or_none
-from tomography_session_browser.domain.display_names import count_phrase
 from tomography_session_browser.domain.models import (
     MrcMetadata,
     TiltSeries,
@@ -19,6 +18,9 @@ from tomography_session_browser.domain.units import (
 )
 from tomography_session_browser.parsers.xml_parser import find_first
 from tomography_session_browser.presentation.formatting import (
+    MISSING_WORDS,
+    NOT_RECORDED,
+    UNKNOWN,
     angle_range_text,
     format_tilt_angle,
     binning_text,
@@ -98,18 +100,23 @@ def tilt_series_validation_lines(
 
     lines: list[str] = []
     if with_status:
-        # The reviewer's word, as the header pill and the batch rows say it
+        # The reviewer's word, as the list rows and the batch rows say it
         # ("Complete", not "COMPLETE"): the context panel draws it as the
         # same pill (harmonisation C1).
         lines.append(f"Status: {display_status_label(validation.status)}")
+    # The image count and the count it is judged against, on one row (D9
+    # V2.3): the Summary no longer repeats the count and Quality no longer
+    # restates it as "Coverage". The source is the row's sub-line.
     source = _EXPECTED_SOURCE_PHRASES.get(validation.plan.source)
     expected = validation.plan.expected_count
+    actual = validation.observation.reported_count
+    count = str(actual) if actual is not None else "unknown"
     if expected is None:
-        lines.append("Expected: unknown")
+        lines.append(f"Frames: {count} (expected count unknown)")
     elif source:
-        lines.append(f"Expected: {expected}, from {source}")
+        lines.append(f"Frames: {count} of {expected} expected (expected count from {source})")
     else:
-        lines.append(f"Expected: {expected}")
+        lines.append(f"Frames: {count} of {expected} expected")
     planned, (low, high, step) = tilt_range_evidence(validation)
     if low is not None and high is not None:
         range_label = "Planned range" if planned else "Observed range"
@@ -137,7 +144,7 @@ def _validation_rule_lines(validation: TiltSeriesValidation) -> list[str]:
     if not actual or UNREADABLE_STACK_REASON in validation.reason:
         return [f"Reason: {validation.reason}"] if validation.reason else []
     if validation.status == ValidationStatus.FAILED and actual < HARD_FAILURE_THRESHOLD:
-        return [f"Rule: fewer than {HARD_FAILURE_THRESHOLD} tilt images"]
+        return [f"Rule: fewer than {HARD_FAILURE_THRESHOLD} frames"]
     if (validation.interrupted or validation.diagnostics
             or (validation.coverage is not None and validation.status != ValidationStatus.COMPLETE)):
         return [f"Reason: {validation.reason}"] if validation.reason else []
@@ -164,28 +171,13 @@ def tilt_series_quality_lines(
         lines.append("No stack on disk (mrc missing).")
         return lines  # everything else needs the stack
 
-    # Sections vs. expected
-    expected = validation.plan.expected_count
+    # The frame count against the expected count is the Validation section's
+    # "Frames" row and its verdict; it is not restated here (D9 V2.3).
     actual = validation.observation.reported_count
     if actual is None:
-        lines.append("Coverage: unknown. The stack is unreadable.")
         return lines
-    # The Summary and Validation sections already state the image count and
-    # the expected count. This block is about the judgement drawn from them,
-    # so it leads with that rather than printing the same ratio a third time
-    # under a third noun.
-    if expected:
-        if actual + 1 < expected:
-            lines.append(f"Coverage: partial — {actual} of {expected} expected")
-        elif actual >= expected:
-            lines.append(f"Coverage: complete — {actual} of {expected} expected")
-        else:
-            lines.append(f"Coverage: near-complete — {actual} of {expected} expected")
-    elif actual:
-        lines.append(f"Coverage: {count_phrase(actual, 'tilt image')}, expected count unknown")
-
     if not actual:
-        lines.append("The MDOC file records no tilt images.")
+        lines.append("The MDOC file records no frames.")
         return lines
 
     # Defocus stats
@@ -245,7 +237,7 @@ _MRC_MODE_LABELS = {
 
 def mrc_mode_text(mode: int | None) -> str:
     if mode is None:
-        return "unknown"
+        return NOT_RECORDED
     label = _MRC_MODE_LABELS.get(mode)
     return f"{mode} ({label})" if label else f"{mode} (unrecognised)"
 
@@ -266,8 +258,8 @@ def voxel_size_text(value: tuple[float | None, float | None, float | None]) -> s
     """
 
     if all(item is None for item in value):
-        return "unknown"
-    parts = ["unknown" if item is None else f"{item:g}" for item in value]
+        return NOT_RECORDED
+    parts = [NOT_RECORDED if item is None else f"{item:g}" for item in value]
     return f"{' × '.join(parts)} {ANGSTROM}"
 
 
@@ -289,7 +281,7 @@ def metadata_value(metadata: Any, key: str) -> str:
 
 
 def magnification_value(metadata: Any) -> str:
-    """The nominal magnification as text; a recorded zero reads "unknown".
+    """The nominal magnification as text; a recorded zero reads "Not recorded".
 
     Tomography writes ``NominalMagnification`` as 0 for an atlas it never
     acquired. Zero is not a magnification, so it says what a missing value
@@ -298,13 +290,13 @@ def magnification_value(metadata: Any) -> str:
 
     text = metadata_value(metadata, "NominalMagnification")
     try:
-        return "unknown" if float(text) == 0 else text
+        return NOT_RECORDED if float(text) == 0 else text
     except ValueError:
         return text
 
 
 def common_magnification_value(metadata_values: list[Any]) -> str:
-    """One magnification for several items, unknown ones left out."""
+    """One magnification for several items, missing ones left out."""
 
     return common_text([magnification_value(metadata) for metadata in metadata_values])
 
@@ -313,7 +305,7 @@ def xml_pixel_size(metadata: Any) -> str:
     pixel_size = find_first(metadata, "pixelSize")
     value = _nested_numeric(pixel_size, "x")
     if value is None:
-        return "unknown"
+        return NOT_RECORDED
     return format_length_from_meters(value)
 
 
@@ -343,7 +335,7 @@ def acquisition_setting_lines_for_scope(
     lines: list[str] = []
     for label in ("Detector", SEARCH_SPOT_LABEL, ACQUISITION_SPOT_LABEL, "Probe mode"):
         value = scope_setting_summary(tilt_metadata_list, batch_metadata_list, label)
-        if value == "unknown" and not include_unknown:
+        if value in MISSING_WORDS and not include_unknown:
             continue
         lines.append(f"{label}: {value}")
     return lines
@@ -365,35 +357,42 @@ def scope_setting_summary(
     tilt_metadata_list = list(tilt_metadata)
     batch_metadata_list = list(batch_metadata)
     if label in {LEGACY_SPOT_LABEL, ACQUISITION_SPOT_LABEL}:
-        tilt_value = summarise_acquisition_setting(tilt_metadata_list, label, missing="unknown")
-        if tilt_value != "unknown":
+        tilt_value = summarise_acquisition_setting(tilt_metadata_list, label, missing=NOT_RECORDED)
+        if tilt_value != NOT_RECORDED:
             return tilt_value
-        return summarise_acquisition_setting(batch_metadata_list, label, missing="unknown")
+        return summarise_acquisition_setting(batch_metadata_list, label, missing=NOT_RECORDED)
     if label == SEARCH_SPOT_LABEL:
-        return summarise_acquisition_setting(batch_metadata_list, label, missing="unknown")
+        return summarise_acquisition_setting(batch_metadata_list, label, missing=NOT_RECORDED)
     return summarise_acquisition_setting(
         [*tilt_metadata_list, *batch_metadata_list],
         label,
-        missing="unknown",
+        missing=NOT_RECORDED,
     )
 
 
 def acquisition_setting_detail(metadata: dict[str, Any], label: str) -> str:
     value = acquisition_setting_value(metadata, label)
     if value is None:
-        return "unknown"
+        return NOT_RECORDED
     source = acquisition_setting_source(metadata, label)
     return f"{value} ({source})" if source else value
 
 
-def tilt_pixel_size_text(tilt_series: TiltSeries) -> str:
+def tilt_pixel_size_text(tilt_series: TiltSeries, *, with_binning: bool = True) -> str:
+    """The pixel size, with the original size and binning when it was binned.
+
+    ``with_binning=False`` drops the "binning 2×" copy, for a page that has a
+    Binning row of its own (the tilt series' Context, D9 V2.3). The Session
+    summary has no such row and keeps it.
+    """
+
     if tilt_series.pixel_size is None:
-        return "unknown"
+        return NOT_RECORDED
     if tilt_series.original_pixel_size and tilt_series.binning and tilt_series.binning > 1:
+        binning = f", binning {tilt_series.binning}×" if with_binning else ""
         return (
             f"{tilt_series.pixel_size:g} {ANGSTROM_PER_PIXEL} "
-            f"(original {tilt_series.original_pixel_size:g} {ANGSTROM_PER_PIXEL}, "
-            f"binning {tilt_series.binning}×)"
+            f"(original {tilt_series.original_pixel_size:g} {ANGSTROM_PER_PIXEL}{binning})"
         )
     return f"{tilt_series.pixel_size:g} {ANGSTROM_PER_PIXEL}"
 
@@ -401,7 +400,7 @@ def tilt_pixel_size_text(tilt_series: TiltSeries) -> str:
 def section_value_text(tilt_series: TiltSeries, key: str, unit: str | None = None) -> str:
     values = _numeric_section_values(tilt_series, key)
     if not values:
-        return "unknown"
+        return NOT_RECORDED
     suffix = f" {unit}" if unit else ""
     if len(set(values)) == 1:
         return f"{values[0]:g}{suffix}"
@@ -418,24 +417,29 @@ def _numeric_section_values(tilt_series: TiltSeries, key: str) -> list[float]:
 
 
 def tilt_increment_text(tilt_series: TiltSeries) -> str:
-    angles = sorted(_numeric_section_values(tilt_series, "TiltAngle"))
+    return increment_text(_numeric_section_values(tilt_series, "TiltAngle"))
+
+
+def increment_text(recorded: Iterable[float]) -> str:
+    """The median step between neighbouring angles, as recorded."""
+    angles = sorted(recorded)
     increments = [round(abs(next_angle - angle), 2) for angle, next_angle in zip(angles, angles[1:]) if next_angle != angle]
     if not increments:
-        return "unknown"
+        return UNKNOWN
     return format_tilt_angle(median(increments))
 
 
 def combined_tilt_range_text(tilt_series: list[TiltSeries]) -> str:
     ranges = [tilt.tilt_range for tilt in tilt_series if tilt.tilt_range is not None]
     if not ranges:
-        return "unknown"
+        return UNKNOWN
     return angle_range_text(
         (min(item[0] for item in ranges), max(item[1] for item in ranges))
     )
 
 
 def common_tilt_increment(tilt_series: list[TiltSeries]) -> str:
-    return common_text([tilt_increment_text(tilt) for tilt in tilt_series])
+    return common_text([tilt_increment_text(tilt) for tilt in tilt_series], missing=UNKNOWN)
 
 
 def common_tilt_pixel_size(tilt_series: list[TiltSeries]) -> str:
@@ -452,4 +456,4 @@ def common_section_value(tilt_series: list[TiltSeries], key: str, unit: str | No
 
 def target_defocus_range_text(tilt_series: list[TiltSeries]) -> str:
     values = [tilt.target_defocus for tilt in tilt_series if tilt.target_defocus is not None]
-    return format_target_defocus_values(values, missing="unknown")
+    return format_target_defocus_values(values, missing=NOT_RECORDED)

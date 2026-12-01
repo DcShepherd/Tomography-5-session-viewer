@@ -157,7 +157,8 @@ class TagFilterField(QScrollArea):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(52)
-        self.listing.layout().insertWidget(2, self)
+        # Last in the list's column, after the heading, the band and the body.
+        self.listing.layout().addWidget(self)
         self.hide()
         self.listing.query.installEventFilter(self)
         self.listing.query.textEdited.connect(self.typed)

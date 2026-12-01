@@ -17,6 +17,7 @@ import logging
 import re
 from types import MappingProxyType
 
+from tomography_session_browser.domain.project_stack import ProjectStack, StackChoice
 from tomography_session_browser.domain.tomograms import ProcessingSource, Tomogram
 from tomography_session_browser.domain.link_confirmations import LinkConfirmation
 from tomography_session_browser.services.tomogram_links import TomogramLink, resolve_tomogram_link
@@ -29,12 +30,13 @@ from tomography_session_browser.domain.models import (
     Atlas, BatchPosition, Overview, Sample, SearchMap, SearchTile, Session, TiltSeries,
 )
 from tomography_session_browser.presentation.project_tree import (
-    ProjectTreeGroup, build_project_tree_groups, group_contains_value, session_key,
+    ProjectTreeGroup, build_project_tree_groups, group_contains_value, processing_group_key, session_key,
 )
 from tomography_session_browser.presentation.scopes import EntityGroup, LinkedSampleGroup
 from tomography_session_browser.presentation.tomogram_placement import TomogramPlacement
 from tomography_session_browser.presentation.tomogram_selection import AllTomograms, FolderTomograms, acquisition_scope, rebound_selection
 from tomography_session_browser.services.markers.context import MarkerContext
+from tomography_session_browser.services.project_stacks import link_stacks, stack_of_tomogram
 from tomography_session_browser.services.session_linking import linked_sample_groups
 from tomography_session_browser.services.tilt_series_validation import GridValidations
 
@@ -143,11 +145,18 @@ class Workspace:
     borrowed_rows: Mapping[str, Tomogram] = field(default_factory=dict, repr=False)
     #: cryoCARE denoised rows and the loaded reconstruction each came from (batch 6).
     denoising_links: Mapping[str, DenoisingLink] = field(default_factory=dict)
+    #: Saved choices for projects whose tilt stacks match a session, by source id.
+    stack_choices: Mapping[str, StackChoice] = field(default_factory=dict)
+    #: Each tilt stack's session series, by stack id (``services.project_stacks.link_stacks``). Derived on
+    #: every ``replace``: nothing is merged into the session, so nothing has to be taken out again.
+    stack_links: Mapping[str, TomogramLink] = field(init=False, repr=False)
     tomogram_placement: TomogramPlacement = field(init=False, repr=False)
     #: Alignment jobs shown inside their reconstructions, not as rows (``alignment_links.merged_alignments``).
     merged_alignments: Mapping[str, tuple[str, ...]] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        stack_links = link_stacks(self.processing_sources, self.tomogram_links, self.acquisition_index)
+        object.__setattr__(self, "stack_links", stack_links)
         placement = TomogramPlacement.build(self)
         merged = merged_alignments(self.processing_sources, self.alignment_links)
         object.__setattr__(self, "tomogram_placement", placement)
@@ -155,7 +164,8 @@ class Workspace:
         acquisition_groups = tuple(group for group in self.project_groups if group.processing_source is None)
         shown = tuple(source for source in self.processing_sources if source.id not in merged)
         object.__setattr__(self, "project_groups", acquisition_groups +
-                           placement.residual_groups(shown, self.group_names))
+                           placement.residual_groups(shown, self.group_names, stacks_listed=frozenset(
+                               source.id for source in shown if self._unlinked_stacks(source))))
 
     def alignment_companions(self, source_ids: Iterable[str]) -> tuple[ProcessingSource, ...]:
         """The merged alignment jobs that lend only to ``source_ids``: they reload and leave with them."""
@@ -177,6 +187,9 @@ class Workspace:
         links = link_alignments(self.processing_sources, records)
         return replace(self, alignment_confirmations=records, alignment_links=links,
                        borrowed_rows=display_rows(self.processing_sources, links, self.denoising_links))
+
+    def with_stack_choices(self, choices: Mapping[str, StackChoice]) -> Workspace:
+        return replace(self, stack_choices=MappingProxyType(dict(choices)))
 
     @property
     def has_sources(self) -> bool:
@@ -213,11 +226,64 @@ class Workspace:
             return self.tomogram_placement.rows
         return self.tomogram_placement.for_parents(self.entities(EntityKind.TILT_SERIES, scope))
 
+    def project_stacks(self, scope: Scope = None) -> tuple[ProjectStack, ...]:
+        """The tilt stacks that ``scope`` lists.
+
+        A stack with no session series is listed in its folder's own scope and
+        in All. A linked one is hidden, and its session series shows the data,
+        unless the user keeps it: then it is listed with that series and in All.
+        They are never in ``entities``, so no count, status, marker, link or report has them.
+        """
+        scope = acquisition_scope(scope)
+        if isinstance(scope, ProjectTreeGroup) and scope.processing_source is not None:
+            source = self.processing_source(scope.processing_source.id)
+            return self._unlinked_stacks(source) if source is not None else ()
+        listed = tuple(stack for source in self.processing_sources for stack in source.stacks if self.stack_shown(stack))
+        if scope is None or not listed:
+            return listed
+        keys = {entity_key_text(tilt) for tilt in self.entities(EntityKind.TILT_SERIES, scope)}
+        return tuple(stack for stack in listed if self._series_key(stack) in keys)
+
+    def _series_key(self, stack: ProjectStack) -> str | None:
+        link = self.stack_links[stack.id]
+        return link.target_key if link.status == "resolved" else None
+
+    def _unlinked_stacks(self, source: ProcessingSource) -> tuple[ProjectStack, ...]:
+        return tuple(stack for stack in source.stacks if self._series_key(stack) is None)
+
+    def stack_shown(self, stack: ProjectStack) -> bool:
+        """Whether a list shows ``stack``: it has no session series, or the user keeps it."""
+        return self._series_key(stack) is None or self.stack_choices.get(stack.source_id) == StackChoice.KEEP
+
+    def series_of_stack(self, stack: ProjectStack) -> TiltSeries | None:
+        """The one loaded session series that ``stack`` is linked to."""
+        key = self._series_key(stack)
+        found = [tilt for tilt in self.entities(EntityKind.TILT_SERIES) if entity_key_text(tilt) == key] if key else []
+        return found[0] if len(found) == 1 else None
+
+    def stacks_of_series(self, series: TiltSeries) -> tuple[ProjectStack, ...]:
+        """The projects' stacks of ``series``, listed or not."""
+        key = entity_key_text(series)
+        return tuple(stack for source in self.processing_sources for stack in source.stacks
+                     if self._series_key(stack) == key)
+
+    def processing_source(self, source_id: str) -> ProcessingSource | None:
+        return next((source for source in self.processing_sources if source.id == source_id), None)
+
+    def stack_for_tomogram(self, row: Tomogram) -> ProjectStack | None:
+        source = self.processing_source(row.source_id)
+        return stack_of_tomogram(row, source) if source is not None else None
+
+    def tomograms_of_stack(self, stack: ProjectStack) -> tuple[Tomogram, ...]:
+        return tuple(row for row in self.tomogram_placement.rows
+                     if row.source_id == stack.source_id and self.stack_for_tomogram(row) is stack)
+
     @classmethod
     def build(cls, sessions: Sequence[Session], group_names: Mapping[str, str] | None = None, *,
               processing_sources: Sequence[ProcessingSource] = (),
               link_confirmations: tuple[LinkConfirmation, ...] = (),
-              alignment_confirmations: tuple[LinkConfirmation, ...] = ()) -> Workspace:
+              alignment_confirmations: tuple[LinkConfirmation, ...] = (),
+              stack_choices: Mapping[str, StackChoice] | None = None) -> Workspace:
         loaded = list(sessions)
         names = dict(group_names or {})
         try:
@@ -271,7 +337,8 @@ class Workspace:
         sources = tuple({source.id: source for source in processing_sources}.values())
         tilts = [value for session in loaded for value in session_entities(session, EntityKind.TILT_SERIES) if isinstance(value, TiltSeries)]
         tomograms = tuple(item for source in sources for item in source.tomograms)
-        index = build_acquisition_index(tilts if tomograms else (), tomograms)
+        needed = tomograms or any(source.stacks for source in sources)
+        index = build_acquisition_index(tilts if needed else (), tomograms)
         links = {item.id: resolve_tomogram_link(item, index, link_confirmations) for item in tomograms}
         alignment_links = link_alignments(sources, alignment_confirmations)
         denoising_links = link_denoising(sources)
@@ -282,7 +349,8 @@ class Workspace:
                    acquisition_index=index, link_confirmations=link_confirmations,
                    alignment_confirmations=alignment_confirmations,
                    alignment_links=alignment_links, denoising_links=denoising_links,
-                   borrowed_rows=display_rows(sources, alignment_links, denoising_links))
+                   borrowed_rows=display_rows(sources, alignment_links, denoising_links),
+                   stack_choices=MappingProxyType(dict(stack_choices or {})))
 
     # Each kind returns its own entity type, so a caller can pass the result on
     # as, say, ``list[SearchMap]``. Typing only: one implementation below.
@@ -384,14 +452,17 @@ class Workspace:
         members = self._owners_by_object.get(id(value))
         return members if members is not None else self._owners_by_id.get(getattr(value, "id", ""), ())
 
-    def row_owner(self, value: object) -> tuple[int, str] | None:
+    def row_owner(self, value: object) -> tuple[int | str, str] | None:
         """The sample that lists ``value``, as ``(identity, header label)``, for a list's group header.
 
         A session-level list (single-collection or fallback layouts) is owned
         by its session, and an entity both a session and its sample list belongs
-        to the sample. ``None`` for a value nothing in the workspace lists.
+        to the sample. A project's tilt stack is owned by its folder. ``None``
+        for a value nothing in the workspace lists.
         """
 
+        if isinstance(value, ProjectStack):
+            return value.source_id, self.folder_label(value.source_id)
         if not self._row_owners:
             for session in self.sessions:
                 for entity in _children(session):
@@ -400,6 +471,14 @@ class Workspace:
                     for entity in _children(sample):
                         self._row_owners[id(entity)] = (id(sample), display_sample_name(sample.name))
         return self._row_owners.get(id(value))
+
+    def folder_label(self, source_id: str) -> str:
+        """A processing folder's name; its path when another loaded folder has the same name."""
+        names = {source.id: self.group_names.get(processing_group_key(source.id), source.name)
+                 for source in self.processing_sources}
+        name = names[source_id]
+        source = self.processing_source(source_id)
+        return str(source.path) if source is not None and list(names.values()).count(name) > 1 else name
 
     def members_for_id(self, object_id: str) -> tuple[Sample, ...]:
         """ID-only ownership, retaining the Atlas collection controls' rule."""

@@ -4,6 +4,7 @@ the size of the image actually shown (screen and PDF alike)."""
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 
 from tomography_session_browser.domain.markers import ImageMarker
 from tomography_session_browser.domain.models import BatchPosition
@@ -120,35 +121,36 @@ def batch_tooltip(batch: BatchPosition) -> str:
 def project_marker_to_size(
     marker: ImageMarker, target_size: tuple[int, int]
 ) -> ImageMarker:
-    """Return a copy of ``marker`` rescaled into ``target_size`` pixels.
+    """Return a copy of ``marker`` rescaled into ``target_size`` (width, height) pixels.
 
     The marker's coordinates were computed in ``metadata['image_size']``
     space (the size returned by :func:`image_size_for_markers` —
     typically the SearchMap.dm ``ImageSize`` or the MRC ``nx/ny``).
     The displayed image might be a downsampled JPG with a different
-    pixel resolution; this helper applies the same scale-to-display
-    transform ``MarkerLayer.project_marker`` uses, so report rendering
-    and on-screen rendering produce the same overlay positions.
+    pixel resolution. This is the one projection: the PDF calls it, and
+    ``MarkerLayer.project_marker`` calls it for the image on screen, so
+    both draw the same overlay positions.
 
-    Falls back to the unmodified marker when ``metadata['image_size']``
-    is missing or non-positive (preserves the previous behaviour for
-    markers that don't carry the metadata).
+    Falls back to an unscaled copy when ``metadata['image_size']`` is
+    missing or not positive, or ``target_size`` is not positive. The
+    result always has its own metadata dictionary, so a caller may change
+    it without reaching the source marker.
     """
 
-    image_size = marker.metadata.get("image_size") if marker.metadata else None
+    image_size = marker.metadata.get("image_size")
     if not (
         isinstance(image_size, tuple)
         and len(image_size) == 2
         and isinstance(image_size[0], (int, float))
         and isinstance(image_size[1], (int, float))
     ):
-        return marker
+        return replace(marker, metadata=marker.metadata.copy())
     src_w = float(image_size[0])
     src_h = float(image_size[1])
     tgt_w = float(target_size[0])
     tgt_h = float(target_size[1])
     if src_w <= 0 or src_h <= 0 or tgt_w <= 0 or tgt_h <= 0:
-        return marker
+        return replace(marker, metadata=marker.metadata.copy())
     scale_x = tgt_w / src_w
     scale_y = tgt_h / src_h
     bbox = None
@@ -160,11 +162,8 @@ def project_marker_to_size(
         if marker.polygon
         else None
     )
-    return ImageMarker(
-        id=marker.id,
-        marker_type=marker.marker_type,
-        linked_object_id=marker.linked_object_id,
-        source_object_id=marker.source_object_id,
+    return replace(
+        marker,
         x=marker.x * scale_x if marker.x is not None else None,
         y=marker.y * scale_y if marker.y is not None else None,
         radius=(
@@ -174,11 +173,5 @@ def project_marker_to_size(
         ),
         bbox=bbox,
         polygon=polygon,
-        label=marker.label,
-        tooltip=marker.tooltip,
-        status=marker.status,
-        visible=marker.visible,
-        selected=marker.selected,
-        unresolved=marker.unresolved,
         metadata=marker.metadata.copy(),
     )

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
-from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QPushButton, QSlider, QStyle, QStyleOptionSlider,
                                QStylePainter, QWidget)
@@ -19,6 +19,8 @@ from tomography_session_browser.presentation.design_tokens import CANVAS_CHROME
 from tomography_session_browser.presentation.help_content import InteractionKind, LocalBinding
 from tomography_session_browser.ui.icons import themed_icon
 from tomography_session_browser.ui.widgets.wheel_notches import WheelNotches
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
+from tomography_session_browser.ui.icons import icon_size
 
 #: The slider length the owner chose (Q3, 7 Nov 2026). A drag scrubs by the
 #: increment, so the length no longer sets the precision.
@@ -158,9 +160,9 @@ class RotationSliders(QWidget):
         self.menu_button = QPushButton(self)
         self.menu_button.setObjectName("tomogramIconButton")
         self.menu_button.setIcon(themed_icon("rotate-3d", color=CANVAS_CHROME.text, size=16))
-        self.menu_button.setIconSize(QSize(16, 16))
+        self.menu_button.setIconSize(icon_size(ICON_STANDARD))
         self.menu_button.setAccessibleName("Angle settings")
-        self.menu_button.setToolTip("Set the keypad axis, the rotation increment and the angles.")
+        self.menu_button.setToolTip("Set the keypad axis, the rotation increment and the angles")
         self.menu_button.setProperty("menuIndicator", "none")  # The icon is the cue; an arrow clips it in 24 px.
         self.menu_button.setMenu(menu)
         row.addWidget(self.menu_button)

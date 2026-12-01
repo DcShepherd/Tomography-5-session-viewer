@@ -64,6 +64,31 @@ def _isolate_profile_between_tests():
             os.environ[key] = value
 
 
+#: The machine the shared tomogram memory budget sees in tests: 16 GiB, 12 GiB free.
+#: At the default 40 % share that is a 6.4 GiB limit, near this workstation's own.
+TEST_MEMORY = (16 * 1024**3, 12 * 1024**3)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_memory_for_the_shared_budget():
+    """Do not let a result depend on how much RAM the machine has free just now.
+
+    ``VOLUME_MEMORY.limit()`` reads the free physical memory at each call and keeps
+    back 10 % of the total. Late in a serial run, with other programs open, that
+    left no room, and unrelated tests failed with ``BudgetExceeded`` (app-review
+    D9, 28 Nov 2026). Tests of the budget itself build their own ``MemoryBudget``
+    with a ``limit`` or a ``probe``, and a test may still set this probe itself.
+    """
+    from tomography_session_browser.services.volume.memory import VOLUME_MEMORY
+
+    previous = VOLUME_MEMORY.probe
+    VOLUME_MEMORY.probe = lambda: TEST_MEMORY
+    try:
+        yield
+    finally:
+        VOLUME_MEMORY.probe = previous
+
+
 def _window_addresses() -> dict[int, object]:
     """The process's parentless windows, by C++ address; empty before Qt starts."""
 
@@ -216,6 +241,12 @@ def _retire_module_windows():
         gc.collect()
 
 
+def _is_plain_list_slot(window) -> bool:
+    from shiboken6 import Shiboken
+
+    return Shiboken.isValid(window) and window.objectName() == "plainListSlot"
+
+
 def _retire_windows_since(before: dict[int, object]) -> int:
     """Run the work queued for each new window, then delete each on its own.
 
@@ -223,6 +254,10 @@ def _retire_windows_since(before: dict[int, object]) -> int:
     """
 
     left = [window for address, window in _window_addresses().items() if address not in before]
+    # A review tab made without a window has its list in a plain slot of its
+    # own (tests/list_slot_support.py). The tab goes first, as in the window,
+    # where the work area's left column is deleted before its list column.
+    left.sort(key=lambda window: _is_plain_list_slot(window))
     try:
         if left:
             from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool

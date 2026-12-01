@@ -8,7 +8,7 @@ The application is read-only. It does not edit, repair, rename, move or change f
 
 Save PDF reports, images, snapshots and movies in a folder that is not in a loaded source folder. This rule applies to all loaded folders, also when they are not in the selected scope.
 
-This is version 1.2.1. The [change log](CHANGELOG.md) lists the changes in each release.
+This is version 1.3.0. The [change log](CHANGELOG.md) lists the changes in each release.
 
 ## Supported platforms
 
@@ -197,9 +197,9 @@ The screenshots use synthetic data. They contain no microscope or research data.
 
 Start the application. Drag one or more complete session folders from File Explorer onto the project panel. While you drag, the panel shows the folders that can load, and the cause if a folder cannot load. Release the mouse button to load the folders. The panel does not accept folders during a load.
 
-You can also select **Load sessions** (Ctrl+O). Drop folders on the window, or select **Browse folders…** one time for each folder. The list shows each folder as an atlas screening session or a data collection session. If a folder cannot load, the list tells the cause. You can add one or more atlas and data collection folders to the list. The application adds the loaded folders to the current project.
+You can also select **Load sessions** (Ctrl+O). Drop folders on the window, or select **Browse folders** one time for each folder. The list shows each folder as an atlas screening session or a data collection session. If a folder cannot load, the list tells the cause. You can add one or more atlas and data collection folders to the list. The application adds the loaded folders to the current project.
 
-Below **Browse folders…**, **Recent:** shows a maximum of three folders that you loaded before. It does not show folders that are in the project. Select a folder to add it to the list.
+Below **Browse folders**, **Recent:** shows a maximum of three folders that you loaded before. It does not show folders that are in the project. Select a folder to add it to the list.
 
 The application examines the folder only when you select it. It loads the folder only when you select the **Load** button. When a folder is in the list, its **Recent:** button is not available.
 
@@ -320,13 +320,13 @@ The Warp processing folder can be unavailable, for example in a copy of the `dec
 
 For Scipion, select one job at a time. The application does not load the project folder or its `Runs` folder, because it does not search the jobs in them. The job folder and its `extra` folder are the same source. The application keeps the full job folder unchanged, also its `logs` folder. Tomograms in `extra/<tilt series>/` get the name of their tilt series. In a cryoCARE job, the application reads `<tilt series>_denoised/<tilt series>_.mrc` as the denoised volume. Files that end in `_even` or `_odd` are the half sets of the tomogram of the same name.
 
-Load a Scipion Etomo job (`ProtImodEtomo`) or fiducial alignment job (`ProtImodFiducialAlignment`) with its reconstruction job to see the alignment values on the tomograms. An alignment job adds no tomograms. The application compares the tilt angles and transforms that the two jobs recorded. When exactly one alignment job agrees, its residuals, and the positioning thickness of an Etomo job in nm, show on the tomogram with the job name. When no job agrees, or two jobs agree, the tomogram shows the reason. When the reconstruction job has no readable `.tlt` or `.xf`, you can select **Confirm by name…** on the warning. When all the series of an alignment job link, the job has no row of its own in the project tree. The reconstruction row names it, and reloads and removes it with the reconstruction.
+Load a Scipion Etomo job (`ProtImodEtomo`) or fiducial alignment job (`ProtImodFiducialAlignment`) with its reconstruction job to see the alignment values on the tomograms. An alignment job adds no tomograms. The application compares the tilt angles and transforms that the two jobs recorded. When exactly one alignment job agrees, its residuals, and the positioning thickness of an Etomo job in nm, show on the tomogram with the job name. When no job agrees, or two jobs agree, the tomogram shows the reason. When the reconstruction job has no readable `.tlt` or `.xf`, you can select **Confirm by name** on the warning. When all the series of an alignment job link, the job has no row of its own in the project tree. The reconstruction row names it, and reloads and removes it with the reconstruction.
 
 A cryoCARE job records in `extra/predict_config/predict_config_<tilt series>.json` which half sets it denoised. When the reconstruction with these half sets is loaded, the denoised tomogram shows the recorded values of that reconstruction, and the Context panel names it.
 
 Some MRC files have no MDOC file, no extended header and no Warp file name. The application cannot find the type of these files. In the list, their folder shows **Select at load**.
 
-When you load the folders, the application shows one window for each folder of these files. Select **Tomograms**, **Tilt series** or **Do not load**. The application keeps your selection for that folder in its settings, not in the folder. It does not show the window again for that folder. To change the selection, select **Change…** in the Context panel.
+When you load the folders, the application shows one window for each folder of these files. Select **Tomograms**, **Tilt series** or **Do not load**. The application keeps your selection for that folder in its settings, not in the folder. It does not show the window again for that folder. To change the selection, select **Change** in the Context panel.
 
 ### 2. Select a tomogram and read its planes
 
@@ -356,7 +356,7 @@ Select the Ortho button to show three planes. Select the Single button to show o
 
 The image settings have filters, contrast, a histogram, a calibration, snapshot settings and scale-bar settings. **Memory** sets the limit for the RAM that tomogram views and exports share.
 
-If a version has no usable pixel size, the application asks you for a value and does not show a scale bar until you give one. When two or more versions need a value, **Apply to several…** shows a list of these versions so that you can give them one value. The application cannot check that these versions have the same voxel size, so make sure that they do. The value is kept after a restart, and **Undo** removes it. If a file changes, the application asks again. The application does not change the MRC files.
+If a version has no usable pixel size, the application asks you for a value and does not show a scale bar until you give one. When two or more versions need a value, **Apply to several** shows a list of these versions so that you can give them one value. The application cannot check that these versions have the same voxel size, so make sure that they do. The value is kept after a restart, and **Undo** removes it. If a file changes, the application asks again. The application does not change the MRC files.
 
 ### 4. Save snapshots and tags
 
@@ -366,7 +366,7 @@ Select an output folder that is not in a source folder. To save the area that yo
 
 When you load the same source again, the application shows **Resume saved view**. It does not show the saved view until you select this.
 
-To keep tags, counts and notes, select **Create project…** or **Open project…** in the tag panel. This project file is not in your source folders. Type `#` in the tag field to start a new tag. The menu of the tag panel can export the tags as a CSV file.
+To keep tags, counts and notes, select **Create project** or **Open project** in the tag panel. This project file is not in your source folders. Type `#` in the tag field to start a new tag. The menu of the tag panel can export the tags as a CSV file.
 
 To save a snapshot linked to a specific tag:
 
@@ -375,7 +375,7 @@ To save a snapshot linked to a specific tag:
 3. Right-click the assigned tag row and select **Snapshot and link**. If asked, choose an output folder outside all loaded source folders.
 4. Click the camera beside the tag to open its linked captures. The number beside the camera is the number of linked captures, not the observation count.
 
-Use **Link captures…** in the same menu to attach existing snapshots. When a tag has no linked captures, its camera shows only when you hover over or focus the tag row. Click that camera to open the menu containing **Snapshot and link**. The ordinary viewer camera and Ctrl+S save a snapshot without automatically linking it to a tag.
+Use **Link captures** in the same menu to attach existing snapshots. When a tag has no linked captures, its camera shows only when you hover over or focus the tag row. Click that camera to open the menu containing **Snapshot and link**. The ordinary viewer camera and Ctrl+S save a snapshot without automatically linking it to a tag.
 
 ### 5. Export a movie
 
@@ -392,7 +392,7 @@ Use **Link captures…** in the same menu to attach existing snapshots. When a t
 
 ![Export movie dialog with a synthetic volume](docs/images/readme/07-export-movie-dialog.png)
 
-When the export is complete, select **Show in folder** or **Open movie**. The film mark in the tomogram list shows the number of saved movies. Click the number, or right-click the row and select **Movies…**, to see the movies and open them.
+When the export is complete, select **Show in folder** or **Open movie**. The film mark in the tomogram list shows the number of saved movies. Click the number, or right-click the row and select **Movies**, to see the movies and open them.
 
 ![Movie saved message](docs/images/readme/08-movie-saved.png)
 
@@ -460,7 +460,7 @@ The application shows "This folder has Warp output, but its Warp project folder 
 
 ### Tomograms show as tilt series, or tilt series show as tomograms
 
-If you selected the incorrect type for MRC files that have no type, select **Change…** in the Context panel. Then select the other type. The application loads the folder again.
+If you selected the incorrect type for MRC files that have no type, select **Change** in the Context panel. Then select the other type. The application loads the folder again.
 
 ### Linux shows a Qt platform-plugin error
 

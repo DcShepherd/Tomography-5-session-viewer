@@ -17,6 +17,8 @@ from PySide6.QtWidgets import QCheckBox
 from tomography_session_browser.domain.markers import ImageMarker, MarkerType
 from tomography_session_browser.presentation.design_tokens import CANVAS_CHROME
 from tomography_session_browser.presentation.marker_palette import STATUS_COMPLETE, MarkerStyle, marker_style
+from tomography_session_browser.services.atlas_marker_style import MARKER_INK
+from tomography_session_browser.ui.viewer.batch_ring import RING_HALO_WIDTH_DP, RING_RADIUS_DP, RING_WIDTH_DP
 from tomography_session_browser.ui.viewer.constants import SWATCH_HEIGHT_PX, SWATCH_WIDTH_PX
 
 Drawing = Callable[[QPainter], None]
@@ -72,7 +74,13 @@ def _circle(painter: QPainter, style: MarkerStyle, centre: QPointF, radius: floa
 
 
 def _batch_position(painter: QPainter) -> None:
-    _circle(painter, _style(MarkerType.BATCH_POSITION, "complete"), QPointF(11, 7), 5)
+    """The canvas ring (``batch_ring``): a hollow ring on a dark halo, no cross, no fill."""
+
+    centre = QPointF(11, 7)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(_pen(MARKER_INK, RING_HALO_WIDTH_DP))
+    painter.drawEllipse(centre, RING_RADIUS_DP, RING_RADIUS_DP)
+    _circle(painter, _style(MarkerType.BATCH_POSITION, "complete"), centre, RING_RADIUS_DP, RING_WIDTH_DP)
 
 
 def _per_exposure(painter: QPainter) -> None:
@@ -120,8 +128,26 @@ def _cluster(painter: QPainter) -> None:
     _text(painter, QRectF(9.2, 0, 6, SWATCH_HEIGHT_PX), "3", 8)
 
 
-def _names(painter: QPainter) -> None:
-    _text(painter, QRectF(2, 0, 20, SWATCH_HEIGHT_PX), "Aa", 10, bold=True)
+def _numbers(painter: QPainter) -> None:
+    _text(painter, QRectF(2, 0, 20, SWATCH_HEIGHT_PX), "1.2", 10, bold=True)
+
+
+def _name_tags(painter: QPainter) -> None:
+    """The ring's name tag (``BatchTagItem``): an ink plate with a line of text and a leader to the ring."""
+
+    painter.setPen(_pen(CANVAS_CHROME.text_muted, 1.0))
+    painter.setBrush(_colour(MARKER_INK))
+    painter.drawRoundedRect(QRectF(1.5, 3.5, 12, 7), 1.5, 1.5)
+    painter.setPen(_pen(CANVAS_CHROME.text, 1.2))
+    painter.drawLine(QPointF(4, 7), QPointF(11, 7))
+    style = _style(MarkerType.BATCH_POSITION, "complete")
+    painter.setPen(_pen(style.stroke, 1.0))
+    painter.drawLine(QPointF(13.5, 8), QPointF(16.5, 7.5))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(_pen(MARKER_INK, RING_HALO_WIDTH_DP))
+    painter.drawEllipse(QPointF(18.5, 7), 2.5, 2.5)
+    painter.setPen(_pen(style.stroke, RING_WIDTH_DP))
+    painter.drawEllipse(QPointF(18.5, 7), 2.5, 2.5)
 
 
 def _legend(painter: QPainter) -> None:
@@ -160,7 +186,8 @@ _DRAWINGS: dict[str, Drawing] = {
     "focus_and_tracking": _focus_and_tracking,
     "position_numbers": _position_numbers,
     "cluster": _cluster,
-    "names": _names,
+    "numbers": _numbers,
+    "name_tags": _name_tags,
     "legend": _legend,
     "scale_bar": _scale_bar,
     "collection": _collection,

@@ -6,9 +6,11 @@ Rows outside the current viewer keep their last verified revision's facts.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from uuid import uuid4
 from collections.abc import Iterable, Mapping
 
 from tomography_session_browser.domain.tomograms import ProcessingSource, Tomogram, Volume
+from tomography_session_browser.presentation.formatting import sentences
 from tomography_session_browser.services.volume.pixel_sizes import Signature, signature_of
 
 
@@ -16,7 +18,7 @@ from tomography_session_browser.services.volume.pixel_sizes import Signature, si
 class RowReview:
     opened: bool | None = None
     captures: int | None = None
-    note: str = "Review history has not been read for this source revision."
+    note: str = "Review history has not been read for this source revision"
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,11 +26,14 @@ class ProcessingReviewCounts:
     opened: int | None = None
     captures: int | None = None
     capture_tomograms: int | None = None
-    note: str = "Review history has not been read for this source revision."
+    note: str = "Review history has not been read for this source revision"
 
 
 class TomogramReviewState:
-    def __init__(self) -> None:
+    def __init__(self, *, launch_id: str | None = None) -> None:
+        #: This launch of the app: a view saved under it is not offered for
+        #: Resume (D6); ``launch_id`` is for tests.
+        self.launch_id = launch_id or uuid4().hex
         self._rows: dict[str, tuple[ProcessingSource, RowReview]] = {}
         self._stated: Mapping[str, tuple[Signature, float]] = {}
 
@@ -51,7 +56,7 @@ class TomogramReviewState:
         if saved is None:
             return RowReview()
         if saved[0] != source:
-            return RowReview(note="The source revision differs; review totals are unavailable.")
+            return RowReview(note="The source revision differs; review totals are unavailable")
         return saved[1]
 
     def opened(self, item: Tomogram, source: ProcessingSource, value: bool) -> None:
@@ -64,8 +69,8 @@ class TomogramReviewState:
             source = by_source[item.source_id]
             self._rows[item.id] = source, replace(self.row(item, source),
                 captures=counts.get(item.id, 0) if counts is not None else None,
-                note=note or ("Canonical capture-history counts; independent of reconstruction version."
-                              if counts is not None else "Capture totals are being refreshed."))
+                note=note or ("Canonical capture-history counts; independent of reconstruction version"
+                              if counts is not None else "Capture totals are being refreshed"))
 
 
 def review_counts(rows: Iterable[RowReview]) -> ProcessingReviewCounts:
@@ -74,5 +79,5 @@ def review_counts(rows: Iterable[RowReview]) -> ProcessingReviewCounts:
     captures = sum(row.captures or 0 for row in values) if all(row.captures is not None for row in values) else None
     captured = sum(bool(row.captures) for row in values) if captures is not None else None
     notes = tuple(dict.fromkeys(row.note for row in values if row.opened is None or row.captures is None))
-    return ProcessingReviewCounts(opened, captures, captured, " ".join(notes) or
+    return ProcessingReviewCounts(opened, captures, captured, sentences(*notes) or
                                   "Counts from the review history")

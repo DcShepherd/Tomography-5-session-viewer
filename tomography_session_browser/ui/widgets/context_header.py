@@ -3,9 +3,9 @@
 Renders a :class:`ContextStack` on one line: the scopes above what the page
 titles, and, on a viewer tab, the review scope with its project badge as the
 last step. The tab names the section and the page titles the item, so neither
-is repeated. Below it, a second row
-carries borrowed Atlas context or an unresolved
-relationship. Why a jump is unavailable is the viewer's to say, under its
+is repeated. A linked group's borrowed atlas follows the scope on the same line
+("· Atlas from Screening_A_…", cut in the middle; D9 V3.1), so it never adds a
+line; with nothing before it on its line, it has no dot. Below it, a second row carries an unresolved relationship. Why a jump is unavailable is the viewer's to say, under its
 Linked strip (``ui/viewer/viewer_header.py``).
 
 All colour comes from theme tokens via object names, never inline hex, so both
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tomography_session_browser.presentation.context_stack import CRUMB_SEPARATOR, ContextStack
+from tomography_session_browser.presentation.context_stack import CRUMB_SEPARATOR, ContextStack, borrowed_atlas_note
 from tomography_session_browser.ui.theme import (
     TIER_LANDMARK,
     TIER_PRIMARY,
@@ -42,6 +42,14 @@ NOTE_SEPARATOR = "  ·  "
 #: The scope keeps this much room before it starts to elide, so the crumb tail
 #: is what gives way in a cramped workspace.
 SCOPE_MIN_WIDTH_PX = 160
+
+#: The words before a borrowed atlas's session name on the scope line.
+ATLAS_SOURCE_WORDS = "Atlas from"
+#: The same words after a scope or crumbs on that line: the dot separates them.
+ATLAS_SOURCE_PREFIX = f"· {ATLAS_SOURCE_WORDS}"
+#: The atlas name keeps this much room (its ends, cut in the middle) when the
+#: scope line decides whether the crumbs must move to a line of their own.
+ATLAS_SOURCE_MIN_WIDTH_PX = 96
 
 
 class _ScopeLabel(ElidedLabel):
@@ -94,8 +102,6 @@ class ContextHeader(QWidget):
         self._scope_text = ""
         self._crumb_text = ""
         self._notes_text = ""
-        # Hidden for want of anything to say (see ``_refresh``).
-        self._collapsed = False
         # The width given by ``fit_to_width``; None until the window says.
         self._available_width: int | None = None
 
@@ -126,11 +132,31 @@ class ContextHeader(QWidget):
         self.crumb_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         crumb_row.addWidget(self.crumb_label)
 
+        # The scope and its borrowed atlas share one row that stays one line
+        # in narrow mode too: the source belongs to the scope, not the crumbs.
+        scope_row = QHBoxLayout()
+        scope_row.setContentsMargins(0, 0, 0, 0)
+        scope_row.setSpacing(6)
         self.scope_label = _ScopeLabel()
         self.scope_label.setObjectName("contextScope")
         apply_tier(self.scope_label, TIER_LANDMARK)
         self.scope_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-        crumb_row.addWidget(self.scope_label)
+        scope_row.addWidget(self.scope_label)
+
+        self.atlas_prefix_label = QLabel(ATLAS_SOURCE_PREFIX)
+        self.atlas_prefix_label.setObjectName("contextAtlasSource")
+        apply_tier(self.atlas_prefix_label, TIER_SUPPORTING)
+        self.atlas_prefix_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        scope_row.addWidget(self.atlas_prefix_label)
+        # The name gives way in the middle, keeping its start and its unique end.
+        # It takes only the room left after the scope (Expanding, no full-width
+        # hint), so the scope never elides to make room for its source.
+        self.atlas_source_label = ElidedLabel("", mode=Qt.TextElideMode.ElideMiddle, tooltip=False)
+        self.atlas_source_label.setObjectName("contextAtlasSource")
+        apply_tier(self.atlas_source_label, TIER_SUPPORTING)
+        self.atlas_source_label.setMinimumWidth(ATLAS_SOURCE_MIN_WIDTH_PX)
+        scope_row.addWidget(self.atlas_source_label, stretch=1)
+        crumb_row.addLayout(scope_row)
         crumb_row.addStretch(1)
         outer.addLayout(crumb_row)
 
@@ -174,6 +200,36 @@ class ContextHeader(QWidget):
     def is_narrow(self) -> bool:
         return self._narrow
 
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return super().sizeHint().expandedTo(QSize(0, self._line_floor()))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return super().minimumSizeHint().expandedTo(QSize(0, self._line_floor()))
+
+    def _line_floor(self) -> int:
+        """One scope line, whether the scope is shown or not (P13 J3).
+
+        On the Session tab the page titles the scope, so the line holds only
+        smaller crumbs or the atlas source, and the strip came out 1-2 px
+        shorter: the tab bar moved on a tab change. The scope's own line height
+        is the floor, so only a notes row or narrow mode adds height. The
+        label's hint follows the sheet's tier font, so no cached value.
+        """
+
+        margins = self.layout().contentsMargins()
+        return margins.top() + margins.bottom() + self.scope_label.sizeHint().height()
+
+    def first_line_centre(self) -> int:
+        """The centre of the strip's first line, from its top: the list title lines up with it.
+
+        One line holds the scope (the floor's line, ``_line_floor``); stacked,
+        the crumbs come first.
+        """
+
+        first = self.crumb_label if self._narrow and self._crumb_text else self.scope_label
+        line = max(first.sizeHint().height(), 0 if self._narrow else self.crumb_label.sizeHint().height())
+        return self.layout().contentsMargins().top() + line // 2
+
     def fit_to_width(self, available: int) -> None:
         """Stack the crumbs under the scope only when one line cannot hold both.
 
@@ -190,7 +246,12 @@ class ContextHeader(QWidget):
         margins = self.layout().contentsMargins()
         crumbs = self.crumb_label.fontMetrics().horizontalAdvance(self._crumb_text) + 6 if self._crumb_text else 0
         scope = self.scope_label.sizeHint().width() if not self._stack.titles_scope else 0
-        return margins.left() + margins.right() + scope + crumbs
+        # The atlas name may be cut in the middle: only its floor counts here.
+        atlas = (
+            self.atlas_prefix_label.sizeHint().width() + ATLAS_SOURCE_MIN_WIDTH_PX + 12
+            if self._stack.atlas_source else 0
+        )
+        return margins.left() + margins.right() + scope + crumbs + atlas
 
     def _refit(self) -> None:
         if self._available_width is not None:
@@ -218,6 +279,11 @@ class ContextHeader(QWidget):
 
         return self._notes_text
 
+    def atlas_source_text(self) -> str:
+        """The borrowed atlas's session name on the scope line, before elision."""
+
+        return self._stack.atlas_source
+
     # -- rendering ----------------------------------------------------------
 
     def _refresh(self) -> None:
@@ -241,20 +307,36 @@ class ContextHeader(QWidget):
         self.crumb_label.setToolTip(stack.to_text())
         self.crumb_label.setVisible(bool(ancestors))
 
+        source = stack.atlas_source
+        source_note = borrowed_atlas_note(source)
+        self.atlas_source_label.setText(source)
+        # The dot separates the source from what is before it on its line. On
+        # the Session tab the page titles the scope, so with no crumbs before
+        # it (or the crumbs on their own line) the source starts the line.
+        follows = has_scope or (bool(ancestors) and not self._narrow)
+        self.atlas_prefix_label.setText(ATLAS_SOURCE_PREFIX if follows else ATLAS_SOURCE_WORDS)
+        self.atlas_prefix_label.setVisible(bool(source))
+        self.atlas_source_label.setVisible(bool(source))
+        # The trailing stretch keeps a lone scope flush with its text (plan
+        # C10); with a source, the source's row takes the spare room instead.
+        self._crumb_row.setStretch(1, 1 if source else 0)
+        self._crumb_row.setStretch(2, 0 if source else 1)
+        for label in (self.atlas_prefix_label, self.atlas_source_label):
+            label.setToolTip(source_note)
+
         notes = list(stack.view_state_notes())
         text = NOTE_SEPARATOR.join(notes)
         self._notes_text = text
         self.notes_label.setText(text)
         self.notes_label.setToolTip("\n".join(notes))
         self.notes_label.setVisible(bool(text))
-        # Nothing to say (a top-level group on its Session tab): no empty strip.
-        collapsed = not (ancestors or not stack.titles_scope or text)
-        if collapsed != self._collapsed:
-            self._collapsed = collapsed
-            self.setVisible(not collapsed)
+        # With nothing to say (a top-level scope on its Session tab) the strip
+        # keeps its empty row, so the tab bar does not move (Q-J3-1 b). It
+        # never hides itself: Tomograms Focus hides and restores it.
 
         self.setAccessibleDescription(
-            " ".join(part for part in (stack.to_text(), text, stack.filter_summary) if part) or EMPTY_SCOPE_TEXT
+            " ".join(part for part in (stack.to_text(), source_note, text, stack.filter_summary) if part)
+            or EMPTY_SCOPE_TEXT
         )
         # New crumbs may no longer fit on the scope's line, or may now fit.
         self._refit()

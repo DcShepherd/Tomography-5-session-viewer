@@ -1,7 +1,11 @@
 """Public navigation services: resolution, exposure matching and arrival choice."""
 
 from .models import (
+    Arrival,
+    NoArrival,
+    NoArrivalReason,
     NavigationResolution,
+    SelectionNeed,
     ExposureSelection,
     ExposureTiltSeriesResolution,
     TiltSeriesNavigationTargets,
@@ -37,7 +41,11 @@ from .exposures import (
 )
 
 __all__ = [
+    "Arrival",
+    "NoArrival",
+    "NoArrivalReason",
     "NavigationResolution",
+    "SelectionNeed",
     "ExposureSelection",
     "ExposureTiltSeriesResolution",
     "TiltSeriesNavigationTargets",

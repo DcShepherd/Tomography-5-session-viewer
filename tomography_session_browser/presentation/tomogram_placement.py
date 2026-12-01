@@ -92,10 +92,17 @@ class TomogramPlacement:
         keys = {row.id for parent in parents for row in self.by_parent.get(entity_key_text(parent), ())}
         return tuple(row for row in self.rows if row.id in keys)
 
-    def residual_groups(self, sources: Sequence[ProcessingSource], names: Mapping[str, str]) -> tuple[ProjectTreeGroup, ...]:
+    def fully_placed(self, source: ProcessingSource) -> bool:
+        """Every tomogram of ``source`` is under an acquisition parent."""
+        return bool(source.tomograms) and not self.residual_by_source.get(source.id)
+
+    def residual_groups(self, sources: Sequence[ProcessingSource], names: Mapping[str, str], *,
+                        stacks_listed: frozenset[str] = frozenset()) -> tuple[ProjectTreeGroup, ...]:
+        """``stacks_listed``: the sources that list a tilt stack of their own."""
         groups = []
         for source in sources:
-            if source.tomograms and not self.residual_by_source[source.id]:
+            # A project keeps its row while it lists a stack that has no session series: it is listed nowhere else.
+            if self.fully_placed(source) and source.id not in stacks_listed:
                 continue
             key = processing_group_key(source.id)
             groups.append(ProjectTreeGroup(key, 'processing', source.name, names.get(key, source.name), [],

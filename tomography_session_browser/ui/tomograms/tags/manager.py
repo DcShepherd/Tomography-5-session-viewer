@@ -21,6 +21,7 @@ from tomography_session_browser.ui.widgets.elided_label import ElidedLabel
 from tomography_session_browser.ui.widgets.link_button import link_button
 from tomography_session_browser.ui.tomograms.tags import move_dialog, merge_dialog
 from tomography_session_browser.presentation.tomogram_tag_merge import MergeCommitted
+from tomography_session_browser.ui.widgets.field import style_field
 
 NUMBER_ALIGNMENT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 
@@ -33,7 +34,7 @@ class TagManager(QDialog):
         self.rows = ()
         self.setWindowTitle("Manage tags")
         layout = QVBoxLayout(self)
-        self.review_button = link_button("Review tag sources…", self)
+        self.review_button = link_button("Review tag sources", self)
         self.review_button.clicked.connect(self.review_sources)
         layout.addWidget(self.review_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.notice = QLabel(self)
@@ -48,9 +49,9 @@ class TagManager(QDialog):
         layout.addWidget(self.export_result)
         finder = QHBoxLayout()
         self.find = QLineEdit(self)
-        self.find.setPlaceholderText("Find a tag…")
+        self.find.setPlaceholderText("Find a tag")
         self.find.setAccessibleName("Find a tag")
-        self.find.setClearButtonEnabled(True)
+        style_field(self.find, search=True)
         self.find.textChanged.connect(self.apply_find)
         self.selection_count = apply_tier(QLabel(self), TIER_SUPPORTING)
         finder.addWidget(self.find, 1)
@@ -72,18 +73,18 @@ class TagManager(QDialog):
         self.table.itemSelectionChanged.connect(self.refresh_actions)
         layout.addWidget(self.table)
         actions = QHBoxLayout()
-        self.rename_button = self.action("Rename…", self.rename, actions)
-        self.merge_button = self.action("Merge…", self.merge, actions)
-        self.remove_button = self.action("Remove…", self.remove, actions)
-        self.move_button = self.action("Find moved folder…", self.move, actions)
+        self.rename_button = self.action("Rename", self.rename, actions)
+        self.merge_button = self.action("Merge", self.merge, actions)
+        self.remove_button = self.action("Remove", self.remove, actions)
+        self.move_button = self.action("Find moved folder", self.move, actions)
         actions.addStretch(1)
-        self.export_button = self.action("Export CSV…", lambda: self.owner.export(parent=self), actions)
+        self.export_button = self.action("Export CSV", lambda: self.owner.export(parent=self), actions)
         layout.addLayout(actions)
         footer = QHBoxLayout()
         self.project_file = apply_tier(ElidedLabel(parent=self, mode=Qt.TextElideMode.ElideMiddle), TIER_SUPPORTING)
         self.saved = apply_tier(QLabel(self), TIER_SUPPORTING)
         self.saved.setTextFormat(Qt.TextFormat.PlainText)
-        self.change = link_button("Change…", self, tooltip="Open another tag project, or save this one as a new file")
+        self.change = link_button("Change", self, tooltip="Open another tag project, or save this one as a new file")
         self.change.clicked.connect(self.change_project)
         footer.addWidget(self.project_file, 1)
         footer.addWidget(self.saved)
@@ -135,7 +136,7 @@ class TagManager(QDialog):
         self.review_button.setVisible(bool(review))
         missing = unmatched(project, self.owner.tab.payload.loaded_sources)
         verb = "is" if missing.count == 1 else "are"
-        hint = " Find moved folder…" if missing.movable else ""
+        hint = " Find moved folder" if missing.movable else ""
         self.show_notice(f"{count_phrase(missing.count, 'tomogram')} {verb} not in the loaded folders.{hint}" if missing.count else "")
         self.move_button.setVisible(missing.movable)
         path = self.session.store.path
@@ -165,11 +166,11 @@ class TagManager(QDialog):
         shown = sum(not self.table.isRowHidden(index) for index in range(self.table.rowCount()))
         self.selection_count.setText(selection_text(shown, len(rows), selected))
         self.rename_button.setEnabled(selected == 1)
-        self.rename_button.setToolTip("" if selected == 1 else "Select one tag to rename it.")
+        self.rename_button.setToolTip("" if selected == 1 else "Select one tag to rename it")
         self.merge_button.setEnabled(selected in (1, 2) and len(rows) >= 2)
-        self.merge_button.setToolTip("" if self.merge_button.isEnabled() else "Select one or two tags to merge them." if len(rows) >= 2 else "A merge needs two tags.")
+        self.merge_button.setToolTip("" if self.merge_button.isEnabled() else "Select one or two tags to merge them" if len(rows) >= 2 else "A merge needs two tags")
         self.remove_button.setEnabled(selected >= 1)
-        self.remove_button.setToolTip("" if selected else "Select a tag to remove it.")
+        self.remove_button.setToolTip("" if selected else "Select a tag to remove it")
 
     def show_notice(self, message: str) -> None:
         self.notice.setText(message)
@@ -223,7 +224,7 @@ class TagManager(QDialog):
     def offer_merge(self, identity: str, clash) -> None:
         answer = message_sheet.choose_action(self, ActionPrompt(
             MessageContent(f"A tag named “{clash.name}” already exists.", "Merge the two tags to keep one name. You review the counts before anything changes."),
-            (MessageAction("cancel", "Cancel"), MessageAction("merge", "Review merge…", ActionRole.PRIMARY)), "cancel", "cancel"))
+            (MessageAction("cancel", "Cancel"), MessageAction("merge", "Review merge", ActionRole.PRIMARY)), "cancel", "cancel"))
         if answer == "merge":
             self.review_merge(identity, clash.id)
 
@@ -266,8 +267,8 @@ class TagManager(QDialog):
 
     def change_project(self) -> None:
         menu = QMenu(self)
-        menu.addAction("Open project…", lambda: self.leave_for(self.owner.project_dialog))
-        menu.addAction("Save As…", lambda: self.leave_for(self.owner.save_as))
+        menu.addAction("Open project", lambda: self.leave_for(self.owner.project_dialog))
+        menu.addAction("Save as", lambda: self.leave_for(self.owner.save_as))
         menu.exec(self.change.mapToGlobal(self.change.rect().bottomLeft()))
 
     def leave_for(self, action) -> None:

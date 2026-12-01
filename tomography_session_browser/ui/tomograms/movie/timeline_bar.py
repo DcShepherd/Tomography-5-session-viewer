@@ -32,7 +32,6 @@ class TimelineBar(QWidget):
         self.setObjectName("movieTimelineBar")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(TARGET_HEIGHT)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         # The scrubber under the bar is the keyboard control; the bar is a picture of it.
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAccessibleName("Movie timeline")

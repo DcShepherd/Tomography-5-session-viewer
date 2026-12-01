@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from tomography_session_browser.domain.acquisition import Evidence, EvidenceMatch, LinkStep, MatchState, movie_name
+from tomography_session_browser.domain.acquisition import (
+    AcquisitionEvidence, Evidence, EvidenceMatch, LinkStep, MatchState, movie_name,
+)
 from tomography_session_browser.domain.models import TiltSeries
 from tomography_session_browser.domain.tomograms import Tomogram
 from tomography_session_browser.domain.link_confirmations import LinkConfirmation, Decision
@@ -19,13 +21,15 @@ STEP_LABELS: dict[LinkStep, str] = {'A': 'recorded acquisition file path', 'B': 
 COUNT_LABELS: dict[LinkStep, str] = {'A': 'Recorded paths', 'B': 'Movie names',
                                    'C': 'MDOC records', 'D': 'Identical stacks', 'E': 'Confirmed names'}
 
+NO_EVIDENCE = 'No complete acquisition evidence matches a loaded tilt series.'
+
 
 @dataclass(frozen=True, slots=True)
 class TomogramLink:
     status: Literal["resolved", "unresolved", "ambiguous"]
     target_key: str | None = None
     candidates: tuple[str, ...] = ()
-    explanation: str = 'No complete acquisition evidence matches a loaded tilt series.'
+    explanation: str = NO_EVIDENCE
     step: LinkStep | None = None
     evidence_state: MatchState = 'absent'
     warnings: tuple[str, ...] = ()
@@ -47,11 +51,11 @@ def _matched(groups: list[set[str]]) -> EvidenceMatch:
     return EvidenceMatch('unique' if keys else 'complete-no-match', keys)
 
 
-def _paths(item: Tomogram, index: AcquisitionIndex) -> EvidenceMatch:
-    failed = _failed(item.acquisition.movies)
+def _paths(found: AcquisitionEvidence, index: AcquisitionIndex) -> EvidenceMatch:
+    failed = _failed(found.movies)
     if failed:
         return failed
-    paths = {recorded_path_key(path, Path.cwd()) for b in item.acquisition.movies
+    paths = {recorded_path_key(path, Path.cwd()) for b in found.movies
              if b.state == 'complete' for path in (b.value or ())}
     if not paths:
         return EvidenceMatch('absent')
@@ -60,12 +64,12 @@ def _paths(item: Tomogram, index: AcquisitionIndex) -> EvidenceMatch:
     return EvidenceMatch('ambiguous' if len(keys) > 1 else ('unique' if keys else 'complete-no-match'), keys)
 
 
-def _movies(item: Tomogram, index: AcquisitionIndex) -> EvidenceMatch:
-    failed = _failed(item.acquisition.movies)
+def _movies(found: AcquisitionEvidence, index: AcquisitionIndex) -> EvidenceMatch:
+    failed = _failed(found.movies)
     if failed:
         return failed
     groups = []
-    for block in item.acquisition.movies:
+    for block in found.movies:
         if block.state != 'complete' or not block.value:
             continue
         names = {movie_name(path) for path in block.value}
@@ -74,14 +78,14 @@ def _movies(item: Tomogram, index: AcquisitionIndex) -> EvidenceMatch:
         if len(names) >= 3:
             groups.append(set.intersection(*(set(index.movies.get(name, ())) for name in names)))
     return _matched(groups) if groups else EvidenceMatch('complete-no-match' if any(
-        b.state == 'complete' and b.value for b in item.acquisition.movies) else 'absent')
+        b.state == 'complete' and b.value for b in found.movies) else 'absent')
 
 
-def _records(item: Tomogram, index: AcquisitionIndex) -> EvidenceMatch:
-    failed = _failed(item.acquisition.mdocs)
+def _records(found: AcquisitionEvidence, index: AcquisitionIndex) -> EvidenceMatch:
+    failed = _failed(found.mdocs)
     if failed:
         return failed
-    blocks = [b.value for b in item.acquisition.mdocs if b.state == 'complete' and b.value is not None]
+    blocks = [b.value for b in found.mdocs if b.state == 'complete' and b.value is not None]
     result = _matched([set(index.records.get(b.records, ())) for b in blocks])
     if result.state == 'unique':
         target = index.by_key[result.candidates[0]]
@@ -91,15 +95,22 @@ def _records(item: Tomogram, index: AcquisitionIndex) -> EvidenceMatch:
     return result
 
 
+def resolve_evidence(found: AcquisitionEvidence, index: AcquisitionIndex) -> TomogramLink | None:
+    """Steps A to C on the evidence alone; ``None`` when no step has an answer."""
+    steps: tuple[tuple[LinkStep, Callable[[AcquisitionEvidence, AcquisitionIndex], EvidenceMatch]], ...] = (
+        ('A', _paths), ('B', _movies), ('C', _records))
+    for step, match in steps:
+        outcome = match(found, index)
+        if outcome.state not in ('absent', 'complete-no-match'):
+            return _link(step, outcome)
+    return None
+
+
 def resolve_tomogram_link(item: Tomogram, series: Iterable[TiltSeries] | AcquisitionIndex,
                          confirmations: tuple[LinkConfirmation, ...] = ()) -> TomogramLink:
     index = series if isinstance(series, AcquisitionIndex) else build_acquisition_index(series, (item,))
-    steps: tuple[tuple[LinkStep, Callable[[Tomogram, AcquisitionIndex], EvidenceMatch]], ...] = (
-        ('A', _paths), ('B', _movies), ('C', _records))
-    for step, match in steps:
-        outcome = match(item, index)
-        if outcome.state not in ('absent', 'complete-no-match'):
-            return _link(step, outcome)
+    if (link := resolve_evidence(item.acquisition, index)) is not None:
+        return link
     failed = _failed(item.acquisition.stacks)
     if failed:
         return _link('D', failed)
@@ -133,7 +144,7 @@ def _link(step: LinkStep, outcome: EvidenceMatch) -> TomogramLink:
             evidence_state=outcome.state, explanation=outcome.issue or
             f'{STEP_LABELS[step].capitalize()} match several loaded tilt series; no parent is selected.')
     return TomogramLink('unresolved', step=step, evidence_state=outcome.state,
-        explanation=outcome.issue or 'No complete acquisition evidence matches a loaded tilt series.',
+        explanation=outcome.issue or NO_EVIDENCE,
         warnings=(outcome.issue,) if outcome.issue else ())
 
 

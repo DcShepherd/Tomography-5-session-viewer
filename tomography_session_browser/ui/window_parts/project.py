@@ -22,9 +22,9 @@ from PySide6.QtWidgets import (
 )
 from tomography_session_browser.domain.identity import path_identity_key
 from tomography_session_browser.domain.display_names import count_phrase
-from tomography_session_browser.domain.folder_type import ReadAs, TypeFoundBy
+from tomography_session_browser.domain.folder_type import ReadAs, TypeFoundBy, WarpDenoised
 from tomography_session_browser.presentation.folder_type import SelectionChange
-from tomography_session_browser.services.settings_service import keep_read_as
+from tomography_session_browser.services.settings_service import keep_denoised, keep_read_as
 from tomography_session_browser.presentation.messages import ActionPrompt, ActionRole, MessageAction, MessageContent, TextAccepted
 from tomography_session_browser.ui.widgets import message_sheet
 from tomography_session_browser.domain.traversal import (
@@ -211,6 +211,7 @@ class ProjectActions(QObject):
             # responded, and only to a double-click.
             departure = self.parts.history.begin_navigation()
             self.parts.viewers.select_viewer_object(value)
+            self.parts.navigation.apply_arrival(value, self.parts.navigation.batch_arrival_for(value))
             self.parts.history.record_history(departure)
             return True
         if isinstance(value, ProjectTreeGroup | Session | Sample | LinkedSampleGroup):
@@ -278,7 +279,7 @@ class ProjectActions(QObject):
 
         if row_group is not None:
             value = row_group
-            rename_action = menu.addAction("Rename group...")
+            rename_action = menu.addAction("Rename group")
             revert_action = menu.addAction("Revert group name")
             revert_action.setEnabled(any(key in self.state.review.project_display_names for key in value.name_lookup_keys))
             run.update(self.user_groups.member_items(menu, item))
@@ -335,7 +336,7 @@ class ProjectActions(QObject):
             self.remove_project_group(group)
 
     def read_as_button(self, folder: str) -> QWidget | None:
-        """Context's "Change…" for the session folder at ``folder``, when the user's selection read it (D15 a).
+        """Context's "Change" for the session folder at ``folder``, when the user's selection read it (D15 a).
 
         ``folder`` is a session's or a sample's path. Only one session can own
         it; otherwise there is no button.
@@ -351,13 +352,13 @@ class ProjectActions(QObject):
         return selection_menu_button(None, ReadAs.TILT_SERIES, session.name,
                                      lambda change: self.parts.project.change_read_as(session.path, change))
 
-    def change_source_read_as(self, source_id: str, change: SelectionChange) -> None:
+    def change_source_read_as(self, source_id: str, change: SelectionChange[ReadAs]) -> None:
         sources = [source for source in self.state.review.workspace.processing_sources if source.id == source_id]
         if len(sources) == 1:
             self.parts.project.change_read_as(sources[0].path, change)
 
-    def change_read_as(self, path: Path, change: SelectionChange) -> None:
-        """Apply a "Change…" item for a folder that the user's selection read (owner D15 a).
+    def change_read_as(self, path: Path, change: SelectionChange[ReadAs]) -> None:
+        """Apply a "Change" item for a folder that the user's selection read (owner D15 a).
 
         A new selection, or "Select again at next load" (which forgets it, so
         the load asks), takes the folder out of the project and loads it again:
@@ -390,6 +391,23 @@ class ProjectActions(QObject):
             [session for session in workspace.sessions if id(session) not in leaving],
             processing_sources=tuple(source for source in workspace.processing_sources if id(source) not in leaving))
         self.parts.loading.load_session(str(path), replace=False)
+
+    def change_source_denoised(self, source_id: str, change: SelectionChange[WarpDenoised]) -> None:
+        """Apply a "Change" item for a Warp project's selected denoised folder (Warp format review D3).
+
+        The new folder is kept, or "Select again at next load" forgets the
+        selection so that the load asks. Then the project is read again in
+        place, as Refresh does, so the review keeps it. The settings hold the
+        selection, never the project.
+        """
+
+        sources = [source for source in self.state.review.workspace.processing_sources if source.id == source_id]
+        if len(sources) != 1:
+            return
+        settings = self.state.review.settings
+        keep_denoised(settings, sources[0].path, change.selection)
+        self.state.review.save_settings(settings)
+        self.parts.project.refresh_processing_source(source_id)
 
     def rename_project_group(self, group: ProjectTreeGroup) -> None:
         answer = message_sheet.request_text(self.window,

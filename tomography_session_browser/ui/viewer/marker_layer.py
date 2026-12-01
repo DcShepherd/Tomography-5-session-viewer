@@ -1,23 +1,21 @@
 """Marker layer for the image viewer."""
 from __future__ import annotations
+from collections.abc import Callable
 from dataclasses import replace
-import shiboken6
-from PySide6.QtCore import QPointF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QPen, QPolygonF
+import time
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QAbstractGraphicsShapeItem, QGraphicsItem, QGraphicsLineItem
-from tomography_session_browser.domain.markers import ImageMarker, MarkerType
-from tomography_session_browser.services.atlas_lod import atlas_batch_view, atlas_cluster_inputs
-from tomography_session_browser.services.batch_label_service import LABEL_STROKE_WIDTH_PX, AtlasLabelPlacement, batch_label_screen_font_size_px
-from tomography_session_browser.services.atlas_marker_style import LEAF_DIAMETER_DP
-from tomography_session_browser.services.marker_clustering import NO_CLUSTER_ABOVE_ZOOM, PER_EXPOSURE_MIN_SCREEN_PX, SEARCH_MAP_FOOTPRINT_MIN_SCREEN_PX, SEARCH_MAP_TILE_MIN_SCREEN_PX, ZOOM_DEBOUNCE_MS, MarkerCluster, ScreenTransform, cluster_markers, marker_set_fingerprint, screen_extent_visible, zoom_bucket
-from tomography_session_browser.ui.theme import current_palette
-from tomography_session_browser.presentation.design_tokens import SANS_FONT_NAME
+from tomography_session_browser.domain.markers import BATCH_GLYPH_ROLES, ImageMarker, MarkerType, is_batch_glyph
+from tomography_session_browser.services.markers.shapes import project_marker_to_size
+from tomography_session_browser.services.marker_clustering import ZOOM_DEBOUNCE_MS, MergeTree
 from tomography_session_browser.presentation.atlas_colouring import AtlasColouring
-from tomography_session_browser.presentation.marker_palette import FRAME_HALO
-from tomography_session_browser.ui.viewer.atlas_lod_items import AtlasLodLabelItem, AtlasLodMarkerItem
-from tomography_session_browser.ui.viewer.constants import ATLAS_HIGHLIGHT_DIM_OPACITY, ATLAS_LOD_CLUSTER, ATLAS_LOD_DEFAULTS, ATLAS_LOD_EXPOSURES, ATLAS_LOD_LABELS, ATLAS_LOD_TILE_GRIDS, DEFAULT_VISIBLE_MARKER_TYPES, EXPOSURE_MARKER_HIGHLIGHT_WIDTH, HIGH_DETAIL_SCALE, MEDIUM_DETAIL_SCALE
-from tomography_session_browser.ui.viewer.marker_paint import batch_label_color, batch_label_scene_origin, batch_label_text_path, exposure_highlight_color, marker_colors, marker_label_anchor, marker_outline, marker_scene_extent, metadata_box, metadata_point
-from tomography_session_browser.ui.viewer.marker_goo import GooBlob, MarkerGoo, blobs_from_markers, start_goo
+from tomography_session_browser.ui.viewer.atlas_lod_items import AtlasLodMarkerItem
+from tomography_session_browser.ui.viewer.constants import ATLAS_HIGHLIGHT_DIM_OPACITY, ATLAS_LOD_CLUSTER, ATLAS_LOD_DEFAULTS, DEFAULT_VISIBLE_MARKER_TYPES, HIGH_DETAIL_SCALE, MEDIUM_DETAIL_SCALE
+from tomography_session_browser.ui.viewer.atlas_glyphs import GlyphBasis, GroupCut, atlas_display_markers, atlas_glyph_items, glyph_members, groups_at
+from tomography_session_browser.ui.viewer.camera_motion import active_motions
+from tomography_session_browser.ui.viewer.atlas_regroup import AtlasRegroup
+from tomography_session_browser.ui.viewer.marker_item_factory import MarkerLook, batch_label_items, marker_items
+from tomography_session_browser.ui.viewer.marker_goo import blobs_from_markers, items_by_key
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from tomography_session_browser.ui.viewer.overlay_preferences import MarkerFrame
@@ -51,25 +49,38 @@ class MarkerLayer:
         self.visible_marker_types: set[str] = set(DEFAULT_VISIBLE_MARKER_TYPES)
         self.atlas_lod_enabled = False
         self.atlas_lod_options = dict(ATLAS_LOD_DEFAULTS)
-        self.cluster_cache: dict[tuple[object, ...], tuple[MarkerCluster, ...]] = {}
-        self.cluster_compute_count = 0
+        #: The nested grouping of each marker set, by fingerprint.
+        self.merge_trees: dict[str, MergeTree] = {}
         self.last_display_markers: list[ImageMarker] = []
         self.marker_redraw_debounce = QTimer(view)
         self.marker_redraw_debounce.setSingleShot(True)
         self.marker_redraw_debounce.setInterval(ZOOM_DEBOUNCE_MS)
-        self.marker_redraw_debounce.timeout.connect(self.redraw_markers)
+        self.marker_redraw_debounce.timeout.connect(self.redraw_at_rest)
         self.input_markers: list[ImageMarker] | None = None
         self.intrinsic_selection: frozenset[str] = frozenset()
         #: The colouring of the last frame (batch 4); ``None`` draws status colours.
         self.colouring: AtlasColouring | None = None
         #: The selection the last frame asked for, kept when a frame has no item.
         self.last_frame_selected_id: str | None = None
-        #: The Atlas batch glyphs last drawn, with what they were drawn from and at
-        #: which zoom, for the next regroup (``marker_goo``); and that regroup.
-        self.goo_layout: tuple[tuple[object, ...], int, list[GooBlob]] | None = None
-        self.goo: MarkerGoo | None = None
+        #: The droplets of the Atlas batch glyphs as a zoom regroups them.
+        self.motion = AtlasRegroup(view, image=image, camera=camera)
+        #: The merge tree and its cut the batch glyphs were last drawn at.
+        self.drawn_tree: MergeTree | None = None
+        self.drawn_groups: GroupCut | None = None
+        #: Go up with each new marker list and each new colouring (``goo_basis``).
+        self.marker_generation = 0
+        self.colouring_generation = 0
         #: The marker ids a colour key entry points at (batch 5); ``None`` shows every glyph in full.
         self.highlight: frozenset[str] | None = None
+        #: Goes up when a drawn Atlas glyph may no longer match its marker (``invalidate_items``).
+        self.item_generation = 0
+        #: The generation the listed Atlas glyphs were drawn at; a full redraw keeps them only at the same one.
+        self.drawn_generation = 0
+
+    def invalidate_items(self) -> None:
+        """The next full redraw builds every Atlas glyph again: the markers, their look or the theme changed."""
+
+        self.item_generation += 1
 
     def set_highlight(self, ids: frozenset[str] | None) -> None:
         """Dim the Atlas batch glyphs outside ``ids``; ``None`` shows them all in full.
@@ -84,7 +95,7 @@ class MarkerLayer:
         self.highlight = ids
         if ids is not None:
             # A regroup fades glyphs in by their opacity: end it before dimming.
-            self.dismiss_goo()
+            self.motion.dismiss()
         self.apply_highlight()
 
     def apply_highlight(self) -> None:
@@ -103,7 +114,8 @@ class MarkerLayer:
 
     def set_atlas_lod_enabled(self, enabled: bool) -> None:
         self.atlas_lod_enabled = bool(enabled)
-        self.cluster_cache.clear()
+        self.invalidate_items()
+        self.merge_trees.clear()
         self.redraw_markers()
 
     def apply(self, frame: MarkerFrame) -> None:
@@ -122,6 +134,7 @@ class MarkerLayer:
             or frame.colouring is not self.colouring
         )
         if look_changed:
+            self.invalidate_items()
             if not frame.effective_types.issuperset(self.visible_marker_types):
                 self.interaction.close_cluster_popup()
             self.visible_marker_types = set(frame.effective_types)
@@ -129,6 +142,7 @@ class MarkerLayer:
             if frame.colouring is not self.colouring:
                 # The key's entries belong to the old colouring.
                 self.highlight = None
+                self.colouring_generation += 1
             self.colouring = frame.colouring
         same_markers = frame.markers is self.input_markers or (not frame.markers and not self.input_markers)
         if not same_markers:
@@ -144,9 +158,10 @@ class MarkerLayer:
         if markers is not self.input_markers:
             self.highlight = None
         self.input_markers = markers
-        self.intrinsic_selection = frozenset(marker.id for marker in markers if marker.selected)
+        self.invalidate_items()
+        self.intrinsic_selection =frozenset(marker.id for marker in markers if marker.selected)
         self.interaction.close_cluster_popup()
-        self.cluster_cache.clear()
+        self.merge_trees.clear()
         # Keep the keyboard cursor if its marker survived this refresh.
         # Clearing unconditionally meant a keyboard selection wiped its own
         # cursor: arrowing to a marker notifies the window, which refreshes the
@@ -154,26 +169,10 @@ class MarkerLayer:
         # over from the edge.
         self.interaction.markers_replaced({marker.id for marker in markers})
         self.source_markers = [
-            ImageMarker(
-                id=marker.id,
-                marker_type=marker.marker_type,
-                linked_object_id=marker.linked_object_id,
-                source_object_id=marker.source_object_id,
-                x=marker.x,
-                y=marker.y,
-                radius=marker.radius,
-                bbox=marker.bbox,
-                polygon=marker.polygon,
-                label=marker.label,
-                tooltip=marker.tooltip,
-                status=marker.status,
-                visible=marker.visible,
-                selected=marker.selected or marker.id == selected_marker_id,
-                unresolved=marker.unresolved,
-                metadata=marker.metadata.copy(),
-            )
+            replace(marker, selected=marker.selected or marker.id == selected_marker_id, metadata=marker.metadata.copy())
             for marker in markers
         ]
+        self.marker_generation += 1
         self.redraw_markers()
 
     def mark_selected(self, selected_marker_id: str | None) -> set[str]:
@@ -199,49 +198,137 @@ class MarkerLayer:
 
         return tuple(self.source_markers)
 
-    def forget_items(self) -> None:
-        """The scene was cleared, and the drawn marker items went with it."""
+    def swap_scene(self, new_level: bool) -> bool:
+        """The image is about to clear its scene, which deletes the drawn items: call this first.
+
+        Ends the number fade, and ends a running regroup, or for a
+        ``new_level`` of the same image lifts it off to go on. Returns whether
+        one was lifted: the redraw after the swap takes it on
+        (``redraw_markers(continue_goo=...)``). Then clear the scene and call
+        :meth:`scene_swapped`.
+        """
+
+        if new_level:
+            return self.motion.lift()
+        self.motion.dismiss()
+        return False
+
+    def scene_swapped(self, level_ratio: float | None = None) -> None:
+        """The scene was cleared, and the drawn marker items went with it.
+
+        ``level_ratio`` is set for a new level of the same image (scene units
+        times the ratio): the zoom goes on, and so does a lifted regroup.
+        """
 
         self.marker_items = []
+        self.motion.new_scene(level_ratio)
 
     def forget_drawing(self) -> None:
         """The image was cleared: forget its items, what they showed and how they clustered."""
 
-        self.forget_items()
+        self.scene_swapped()
         self.last_display_markers = []
-        self.cluster_cache.clear()
+        self.merge_trees.clear()
 
     def schedule_marker_redraw(self) -> None:
         """Redraw once the view stops moving, not on every frame of a motion.
 
         Marker shapes are in scene units, so they follow the view transform
         without a redraw. Only label visibility depends on the zoom, and that
-        is cheap to update on each frame. The full redraw comes once the
-        motion settles; a flight's landing redraws at once.
+        is cheap to update on each frame. On the Atlas tab the batch glyphs
+        regroup in the frame the zoom crosses a merge (``live_regroup``). The
+        full redraw comes once the motion settles; a flight's landing redraws
+        at once.
         """
 
         if not self.atlas_lod_enabled:
             self.update_marker_detail()
+        self.motion.sample(time.perf_counter())
+        self.live_regroup()
         self.marker_redraw_debounce.start()
 
-    def redraw_markers(self, changed_ids: set[str] | None = None) -> None:
-        if changed_ids is None:
-            # A full redraw replaces the glyphs a running regroup fades in.
-            self.dismiss_goo()
-        retained = []
-        for item in self.marker_items:
-            marker = item.data(0)
-            if changed_ids is not None and isinstance(marker, ImageMarker) and marker.id not in changed_ids:
-                retained.append(item)
-            elif item.scene() is self.image.scene:
-                self.image.scene.removeItem(item)
-        self.marker_items = retained
-        first_new_item = len(retained)
-        if self.image.pixmap_item is None:
-            self.goo_layout = None
+    def live_regroup(self) -> None:
+        """Regroup the Atlas batch glyphs now, if the zoom has crossed a merge since they were drawn.
+
+        With motion on, a visible view and no highlight. Only the glyphs that
+        change are replaced: the new ones come in hidden and their droplets
+        reveal them, so the scene, the click targets and the keyboard cursor
+        always hold the true groups. Numbers, footprints and tiles wait for
+        rest. Near the end of a motion the cut is at the end's scale (``Lead``).
+        """
+
+        layout = self.motion.layout
+        if (layout is None or self.highlight is not None or self.image.pixmap_item is None
+                or not self.atlas_lod_enabled or not self.motion.may_move() or layout[0] != self.goo_basis()):
             return
+        cut = self.motion.cut_scale()
+        zoom = self.camera.zoom * cut / self.camera.transform_scale()
+        if self.groups_at(cut, zoom) == self.drawn_groups:
+            return
+        markers = [self.project_marker(marker) for marker in self.source_markers
+                   if self.shown(marker) and marker.metadata.get("atlas_lod_role") in BATCH_GLYPH_ROLES]
+        fresh = self.keep_cut(*self.atlas_lod_display_markers(markers, scale=cut, zoom=zoom, labels=False))
+        drawn = {marker.id for marker in self.last_display_markers if is_batch_glyph(marker)}
+        gone = drawn - {marker.id for marker in fresh}
+        added = [marker for marker in fresh if marker.id not in drawn]
+        if not gone and not added:
+            return
+        removed = self.take_items(lambda item: not (isinstance(marker := item.data(0), ImageMarker) and marker.id in gone))
+        first_new_item = len(self.marker_items)
+        by_id = {marker.id: marker for marker in self.source_markers} if self.colouring is not None else {}
+        for marker in added:
+            self.add_atlas_glyph(marker, by_id)
+        clusters_before = {marker.id for marker in self.last_display_markers if marker.marker_type == MarkerType.BATCH_CLUSTER}
+        self.last_display_markers = [marker for marker in self.last_display_markers if marker.id not in gone] + added
+        self.interaction.clusters_redrawn(
+            clusters_before,
+            {marker.id for marker in self.last_display_markers if marker.marker_type == MarkerType.BATCH_CLUSTER},
+        )
+        self.regroup(self.marker_items[first_new_item:], removed)
+
+    def redraw_at_rest(self) -> None:
+        """The debounced redraw once a motion settles: a running regroup continues from where it is.
+
+        A slow frame can let the debounce run out while the wheel or a refit
+        still moves the camera; the redraw then waits for the last step.
+        """
+
+        if {"wheel", "refit"}.intersection(active_motions(self.camera)):
+            self.marker_redraw_debounce.start()
+            return
+        self.redraw_markers(continue_goo=True)
+
+    def redraw_markers(self, changed_ids: set[str] | None = None, *, continue_goo: bool = False) -> None:
         if changed_ids is None:
+            # A full redraw is the one a pending debounce would make: it must
+            # not come again and cut short the regroup this one starts.
+            self.marker_redraw_debounce.stop()
+            if not continue_goo:
+                # A full redraw replaces the glyphs a running regroup fades in.
+                self.motion.dismiss()
+            else:
+                self.motion.end_label_fade()
+        by_id = {marker.id: marker for marker in self.source_markers} if self.colouring is not None else {}
+        if changed_ids is not None:
+            removed = self.take_items(lambda item: isinstance(marker := item.data(0), ImageMarker)
+                                      and marker.id not in changed_ids)
+        elif self.image.pixmap_item is None:
+            removed = self.take_items(lambda item: False)
+        else:
             display_markers = self.display_markers()
+            removed = self.take_items(self.reusable(display_markers, by_id))
+        if self.image.pixmap_item is None:
+            self.motion.forget()
+            return
+        kept: dict[str, list[QGraphicsItem]] = {}
+        if changed_ids is None:
+            # Only the Atlas glyphs a reusable test passed are still listed.
+            kept, self.marker_items = items_by_key(self.marker_items), []
+            self.drawn_generation = self.item_generation
+            self.interaction.clusters_redrawn(
+                {marker.id for marker in self.last_display_markers if marker.marker_type == MarkerType.BATCH_CLUSTER},
+                {marker.id for marker in display_markers if marker.marker_type == MarkerType.BATCH_CLUSTER},
+            )
             self.last_display_markers = display_markers
         else:
             # Geometry and visibility were established by the last full draw.
@@ -250,142 +337,29 @@ class MarkerLayer:
             self.last_display_markers = [replace(marker, selected=selected[marker.id])
                 if marker.id in selected else marker for marker in self.last_display_markers]
             display_markers = [marker for marker in self.last_display_markers if marker.id in changed_ids]
-        colouring = self.colouring
-        by_id = {marker.id: marker for marker in self.source_markers} if colouring is not None else {}
+        look = self.look()
+        new_items: list[QGraphicsItem] = []
         for marker in display_markers:
-            if (
-                marker.marker_type == MarkerType.BATCH_CLUSTER
-                or marker.metadata.get("atlas_lod_role") in {"batch_position", "unattributed"}
-            ):
-                members = ([by_id[member] for member in marker.metadata.get("member_ids", ()) if member in by_id]
-                           if colouring is not None and marker.marker_type == MarkerType.BATCH_CLUSTER else ())
-                shape = AtlasLodMarkerItem(marker, colouring, members)
-                shape.setPos(float(marker.x or 0.0), float(marker.y or 0.0))
-                shape.setData(0, marker)
-                explanation = colouring.explanation_for(marker) if colouring is not None else ""
-                shape.setToolTip("\n".join(text for text in (marker.tooltip or marker.label or marker.marker_type,
-                                                               explanation) if text))
-                self.image.scene.addItem(shape)
-                self.marker_items.append(shape)
-                if marker.label and marker.marker_type != MarkerType.BATCH_CLUSTER:
-                    placement = marker.metadata.get("atlas_label_placement")
-                    if not isinstance(placement, AtlasLabelPlacement):
-                        continue
-                    label = AtlasLodLabelItem(marker, placement)
-                    label.setPos(float(marker.x or 0.0), float(marker.y or 0.0))
-                    label.setZValue(35)
-                    label.setData(0, marker)
-                    label.setData(1, "atlas_batch_label")
-                    label.setToolTip(marker.tooltip or marker.label)
-                    self.image.scene.addItem(label)
-                    self.marker_items.append(label)
+            held = kept.pop(marker.id, None)
+            if held is not None:
+                self.marker_items.extend(held)
                 continue
-            if marker.marker_type == MarkerType.BATCH_LABEL:
-                self.add_batch_label(marker)
-                continue
-            radius = marker.radius or 8.0 * self.style_scene_units()
-            pen_color, fill_color = marker_colors(marker)
-            pen = QPen(pen_color, 2.0 if marker.selected else 1.4)
-            if marker.selected and marker.marker_type == MarkerType.EXPOSURE_AREA:
-                # Over the highlight ring (4 px on screen) in its status colour: at a scene
-                # width of 2 the line was a fraction of a pixel with a whole tile in view,
-                # and the ring hid it.
-                pen.setCosmetic(True)
-            outline = marker_outline(marker)
-            if outline.line == "dash":
-                pen.setStyle(Qt.PenStyle.DashLine)
-            elif outline.line == "dot":
-                pen.setStyle(Qt.PenStyle.DotLine)
-            # Markers approximated from MRC stage metadata get a
-            # dashed stroke so the user can tell them apart from
-            # recorded acquisitions. The PDF render does the same.
-            if marker.metadata and marker.metadata.get("inferred_from_stage"):
-                pen.setStyle(Qt.PenStyle.DashLine)
-            brush = QBrush(fill_color)
-            if marker.bbox is not None:
-                x, y, width, height = marker.bbox
-                atlas_outline = (
-                    self.atlas_lod_enabled
-                    and (
-                        marker.marker_type == MarkerType.OVERVIEW
-                        or marker.metadata.get("atlas_lod_role")
-                        in {"search_map_footprint", "search_map_tile"}
-                    )
-                )
-                if atlas_outline:
-                    pen.setCosmetic(True)
-                    pen.setWidthF(1.2)
-                    fill = QBrush(Qt.BrushStyle.NoBrush)
-                elif marker.marker_type == MarkerType.CAMERA_FOV:
-                    pen.setCosmetic(True)
-                    fallback_fill = bool(marker.metadata.get("filled_fallback")) if marker.metadata else False
-                    fill = QBrush(fill_color if fallback_fill else Qt.BrushStyle.NoBrush)
-                elif outline.halo:
-                    fill = QBrush(Qt.BrushStyle.NoBrush)
-                else:
-                    fill = QBrush(QColor(fill_color.red(), fill_color.green(), fill_color.blue(), 35))
-                if outline.halo and not marker.selected:
-                    # A dark halo under a neutral frame keeps it legible on a
-                    # bright image as well as a dark one.
-                    halo_pen = QPen(QColor(FRAME_HALO), pen.widthF() + 2.0)
-                    halo_pen.setCosmetic(pen.isCosmetic())
-                    halo_colour = halo_pen.color()
-                    halo_colour.setAlpha(150)
-                    halo_pen.setColor(halo_colour)
-                    halo = self.image.scene.addRect(x, y, width, height, halo_pen, QBrush(Qt.BrushStyle.NoBrush))
-                    halo.setZValue(13.5 if marker.marker_type == MarkerType.CAMERA_FOV else 14.5)
-                    halo.setData(0, marker)
-                    halo.setData(1, "halo")
-                    self.marker_items.append(halo)
-                shape = self.image.scene.addRect(x, y, width, height, pen, fill)
-            elif marker.polygon and len(marker.polygon) == 2:
-                start, end = marker.polygon
-                shape = self.image.scene.addLine(start[0], start[1], end[0], end[1], pen)
-            elif marker.polygon:
-                shape = self.image.scene.addPolygon(QPolygonF([QPointF(x, y) for x, y in marker.polygon]), pen, QBrush(QColor(fill_color.red(), fill_color.green(), fill_color.blue(), 35)))
+            first = len(self.marker_items)
+            if is_batch_glyph(marker):
+                self.add_atlas_glyph(marker, by_id)
             else:
-                assert marker.x is not None and marker.y is not None
-                shape = self.image.scene.addEllipse(marker.x - radius, marker.y - radius, radius * 2, radius * 2, pen, brush)
-            if (
-                marker.marker_type
-                in {MarkerType.EXPOSURE_AREA, MarkerType.CAMERA_FOV}
-                and (
-                    marker.selected
-                    or marker.id in self.interaction.exposure_highlights
-                )
-            ):
-                self.add_exposure_highlight_edge(marker, radius)
-            if marker.marker_type == MarkerType.CAMERA_FOV:
-                shape.setZValue(14)
-            else:
-                shape.setZValue(20 if marker.selected else 15)
-            shape.setData(0, marker)
-            shape.setToolTip(marker.tooltip or marker.label or marker.marker_type)
-            self.marker_items.append(shape)
-            if marker.marker_type in {MarkerType.BATCH_POSITION, MarkerType.TILT_SERIES} and marker.x is not None and marker.y is not None:
-                self.add_cross_marker(marker, radius, pen_color)
-            if marker.marker_type == MarkerType.STAGE_CROSSHAIR and marker.x is not None and marker.y is not None:
-                # A larger axis-aligned crosshair so the stage origin reads
-                # differently from a batch / tilt marker.
-                self.add_axis_crosshair(marker, radius * 2.4, pen_color)
-            if marker.label:
-                theme = current_palette()
-                label = self.image.scene.addText(marker.label, QFont(SANS_FONT_NAME, 9))
-                units = self.style_scene_units()
-                label.setScale(units)
-                label.setDefaultTextColor(QColor(theme.text_strong))
-                anchor = marker_label_anchor(marker)
-                label.setPos(anchor.x() + radius + 4 * units, anchor.y() - radius - 2 * units)
-                label.setZValue(21 if marker.selected else 16)
-                label.setData(0, marker)
-                label.setData(1, "label")
-                label.setToolTip(marker.tooltip or marker.label)
-                self.marker_items.append(label)
+                build = batch_label_items if marker.marker_type == MarkerType.BATCH_LABEL else marker_items
+                for item in build(marker, look):
+                    self.image.scene.addItem(item)
+                    self.marker_items.append(item)
+            new_items.extend(self.marker_items[first:])
+        if changed_ids is None and new_items and len(new_items) < len(self.marker_items):
+            self.restack()
         # A change in preview resolution moves scene units under the same
         # viewport. Keep visual weights in the reference image's units;
         # scientific marker positions and screen-sized selection rings stay.
         units = self.style_scene_units()
-        for item in self.marker_items[first_new_item:]:
+        for item in new_items:
             if not isinstance(item, QAbstractGraphicsShapeItem | QGraphicsLineItem):
                 continue
             if item.flags() & QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations:
@@ -395,45 +369,120 @@ class MarkerLayer:
                 pen.setWidthF(pen.widthF() * units)
                 item.setPen(pen)
         if changed_ids is None:
-            self.regroup(self.marker_items[first_new_item:])
+            self.regroup(new_items, removed)
+            if continue_goo and self.highlight is None:
+                self.motion.fade_labels(removed, new_items)
         if self.highlight is not None:
             self.apply_highlight()
         self.update_marker_detail()
 
-    def regroup(self, new_items: list[QGraphicsItem]) -> None:
-        """Let the Atlas batch glyphs bud apart or flow together if only the zoom regrouped them."""
+    def add_atlas_glyph(self, marker: ImageMarker, members_by_id: dict[str, ImageMarker]) -> None:
+        """An Atlas batch glyph and its number on the scene, listed in ``marker_items``."""
 
-        if not self.atlas_lod_enabled:
-            self.goo_layout = None
-            return
+        for item in atlas_glyph_items(marker, self.colouring, members_by_id):
+            self.image.scene.addItem(item)
+            self.marker_items.append(item)
+
+    def take_items(self, keep: Callable[[QGraphicsItem], bool]) -> list[QGraphicsItem]:
+        """Take every listed item ``keep`` refuses off the scene; return those that were on it.
+
+        A listed item no longer on the image's scene is dropped, and is not
+        returned: the goo must not show it as an old glyph.
+        """
+
+        scene = self.image.scene
+        kept: list[QGraphicsItem] = []
+        removed: list[QGraphicsItem] = []
+        for item in self.marker_items:
+            if keep(item):
+                kept.append(item)
+            elif item.scene() is scene:
+                scene.removeItem(item)
+                removed.append(item)
+        self.marker_items = kept
+        return removed
+
+    def reusable(self, display_markers: list[ImageMarker],
+                 members_by_id: dict[str, ImageMarker]) -> Callable[[QGraphicsItem], bool]:
+        """Which listed Atlas glyphs a full redraw keeps, and does not build again (O21 Q2).
+
+        A glyph or its number is kept when it is on the scene, was drawn at
+        this generation, and its marker equals the new one with its id; a cluster coloured
+        from its members also needs the same members. Every other item reads
+        the zoom or the style units, and is built again.
+        """
+
+        glyphs = [marker for marker in display_markers if is_batch_glyph(marker)]
+        wanted = {marker.id: marker for marker in glyphs}
+        if not self.atlas_lod_enabled or self.drawn_generation != self.item_generation or len(wanted) != len(glyphs):
+            return lambda item: False
+
+        scene = self.image.scene
+
+        def keep(item: QGraphicsItem) -> bool:
+            marker = item.data(0)
+            if item.scene() is not scene or not isinstance(marker, ImageMarker) or wanted.get(marker.id) != marker:
+                return False
+            if isinstance(item, AtlasLodMarkerItem):
+                return item.members == glyph_members(marker, self.colouring, members_by_id)
+            return item.data(1) == "atlas_batch_label"
+
+        return keep
+
+    def restack(self) -> None:
+        """Stack the listed items in list order among equal z-values, as if each was added again.
+
+        Kept glyphs were added before the new ones: without this, a new glyph
+        would draw over, and take the press of, a kept neighbour drawn after
+        it. A glyph under the pointer is stacked by its z-value at rest.
+        """
+
+        groups: dict[float, list[QGraphicsItem]] = {}
+        for item in self.marker_items:
+            z = item.resting_z() if isinstance(item, AtlasLodMarkerItem) else item.zValue()
+            groups.setdefault(z, []).append(item)
+        for group in groups.values():
+            for lower, upper in zip(group[-2::-1], group[:0:-1]):
+                lower.stackBefore(upper)
+
+    def goo_basis(self) -> GlyphBasis:
+        """What the batch glyphs were drawn from, apart from the zoom: a regroup moves only within one."""
+
         image = self.image
-        basis = (
-            id(self.source_markers),
-            id(self.colouring),
+        return GlyphBasis(
+            self.marker_generation,
+            self.colouring_generation,
             frozenset(self.visible_marker_types),
             tuple(sorted(self.atlas_lod_options.items())),
             image.current_image_key,
             image.current_image_shape,
         )
-        zoom = zoom_bucket(self.camera.transform_scale())
-        blobs = blobs_from_markers(self.last_display_markers, self.colouring)
-        previous = self.goo_layout
-        self.goo_layout = (basis, zoom, blobs)
-        if previous is None or previous[0] != basis or previous[1] == zoom or self.highlight is not None:
+
+    def regroup(self, new_items: list[QGraphicsItem], old_items: list[QGraphicsItem] = ()) -> None:
+        """Let the Atlas batch glyphs bud apart or flow together if only the zoom regrouped them.
+
+        ``old_items`` are the glyphs the redraw took away: those that regroup fade out.
+        """
+
+        if not self.atlas_lod_enabled:
+            self.motion.forget()
             return
-        items_by_key: dict[str, list[QGraphicsItem]] = {}
-        for item in new_items:
-            marker = item.data(0)
-            if isinstance(marker, ImageMarker):
-                items_by_key.setdefault(marker.id, []).append(item)
-        self.goo = start_goo(self.view, previous[2], blobs, items_by_key)
+        blobs = blobs_from_markers(self.last_display_markers, self.colouring)
+        # A highlight dims glyphs and numbers by their opacity: they change at once (no fade).
+        self.motion.regroup((self.goo_basis(), self.drawn_groups), blobs, new_items, old_items,
+                            animate=self.highlight is None)
 
-    def dismiss_goo(self) -> None:
-        """End a running regroup now, with every glyph showing in full."""
+    def settle_for_input(self) -> None:
+        """Before a press, a double-click or a navigation key: every glyph in full, in the groups of this scale.
 
-        goo, self.goo = self.goo, None
-        if goo is not None and shiboken6.isValid(goo) and goo.is_animating:
-            goo.dismiss()
+        The lead may have drawn the groups of where a motion was going; the
+        press stopped it short of there.
+        """
+
+        self.motion.dismiss()
+        if (self.atlas_lod_enabled and self.motion.layout is not None and self.image.pixmap_item is not None
+                and self.groups_at(self.camera.transform_scale(), self.camera.zoom) != self.drawn_groups):
+            self.redraw_markers()
 
     def style_scene_units(self) -> float:
         """Displayed scene units per reference pixel, independent of zoom."""
@@ -442,86 +491,12 @@ class MarkerLayer:
             return 1.0
         return image.current_image_shape[1] / max(1, image.overlay_reference_size[0])
 
-    def add_batch_label(self, marker: ImageMarker) -> None:
-        if not marker.label or marker.x is None or marker.y is None or self.image.current_image_shape is None:
-            return
+    def look(self) -> MarkerLook:
+        """What the item builders read for this redraw (``marker_item_factory``)."""
 
-        scale = self.camera.transform_scale()
-        displayed_height, displayed_width = self.image.current_image_shape
-        font = QFont(SANS_FONT_NAME)
-        font.setPixelSize(round(batch_label_screen_font_size_px(scale * self.style_scene_units())))
-        font.setWeight(QFont.Weight.Black)
-
-        path = batch_label_text_path(marker.label, font)
-        text_rect = path.boundingRect()
-        if text_rect.isEmpty():
-            return
-        scene_w = text_rect.width() / scale
-        scene_h = text_rect.height() / scale
-        x, y = batch_label_scene_origin(
-            marker,
-            label_size=(scene_w, scene_h),
-            image_size=(displayed_width, displayed_height),
-        )
-
-        theme = current_palette()
-        shadow_color = QColor(theme.overlay_label_shadow)
-        shadow_color.setAlpha(105)
-        halo_color = QColor(theme.overlay_label_halo)
-        halo_color.setAlpha(178)
-        text_color = batch_label_color(self.visible_marker_types)
-
-        shadow = self.image.scene.addPath(path, QPen(Qt.PenStyle.NoPen), QBrush(shadow_color))
-        shadow.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
-        shadow.setPos(x + 1.4 / scale, y + 1.4 / scale)
-        shadow.setZValue(30)
-        shadow.setData(0, marker)
-        shadow.setData(1, "batch_label")
-        shadow.setToolTip(marker.tooltip or marker.label)
-        self.marker_items.append(shadow)
-
-        halo_pen = QPen(halo_color, LABEL_STROKE_WIDTH_PX)
-        halo_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        halo_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        halo = self.image.scene.addPath(path, halo_pen, QBrush(Qt.BrushStyle.NoBrush))
-        halo.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
-        halo.setPos(x, y)
-        halo.setZValue(31)
-        halo.setData(0, marker)
-        halo.setData(1, "batch_label")
-        halo.setToolTip(marker.tooltip or marker.label)
-        self.marker_items.append(halo)
-
-        text = self.image.scene.addPath(path, QPen(Qt.PenStyle.NoPen), QBrush(text_color))
-        text.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
-        text.setPos(x, y)
-        text.setZValue(32)
-        text.setData(0, marker)
-        text.setData(1, "batch_label")
-        text.setToolTip(marker.tooltip or marker.label)
-        self.marker_items.append(text)
-
-    def add_exposure_highlight_edge(self, marker: ImageMarker, radius: float) -> None:
-        pen = QPen(exposure_highlight_color(), EXPOSURE_MARKER_HIGHLIGHT_WIDTH)
-        pen.setCosmetic(True)
-        brush = QBrush(Qt.BrushStyle.NoBrush)
-        if marker.bbox is not None:
-            x, y, width, height = marker.bbox
-            edge = self.image.scene.addRect(x, y, width, height, pen, brush)
-        elif marker.polygon and len(marker.polygon) == 2:
-            start, end = marker.polygon
-            edge = self.image.scene.addLine(start[0], start[1], end[0], end[1], pen)
-        elif marker.polygon:
-            edge = self.image.scene.addPolygon(QPolygonF([QPointF(x, y) for x, y in marker.polygon]), pen, brush)
-        else:
-            assert marker.x is not None and marker.y is not None
-            edge = self.image.scene.addEllipse(marker.x - radius, marker.y - radius, radius * 2, radius * 2, pen, brush)
-        # Draw just below the exposure marker so the blue reads as a highlight edge
-        # while the exposure's own status-coloured line and tint remain.
-        edge.setZValue(19)
-        edge.setData(0, marker)
-        edge.setToolTip(marker.tooltip or marker.label or marker.marker_type)
-        self.marker_items.append(edge)
+        return MarkerLook(self.style_scene_units(), self.camera.transform_scale(), self.image.current_image_shape,
+                          frozenset(self.visible_marker_types), self.atlas_lod_enabled,
+                          frozenset(self.interaction.exposure_highlights))
 
     def update_marker_detail(self) -> None:
         scale = self.camera.transform_scale() * self.style_scene_units()
@@ -533,230 +508,60 @@ class MarkerLayer:
                 show_medium_label = marker.marker_type in {MarkerType.BATCH_POSITION, MarkerType.SEARCH_MAP, MarkerType.OVERVIEW}
                 item.setVisible(marker.selected or scale >= HIGH_DETAIL_SCALE or (scale >= MEDIUM_DETAIL_SCALE and show_medium_label))
 
-    def display_markers(self) -> list[ImageMarker]:
-        markers = [
-            self.project_marker(marker)
-            for marker in self.source_markers
-            if marker.visible
+    def shown(self, marker: ImageMarker) -> bool:
+        return bool(
+            marker.visible
             and not marker.unresolved
             and marker.marker_type in self.visible_marker_types
             and (marker.x is not None or marker.bbox is not None or marker.polygon)
-        ]
+        )
+
+    def display_markers(self) -> list[ImageMarker]:
+        markers = [self.project_marker(marker) for marker in self.source_markers if self.shown(marker)]
         if not self.atlas_lod_enabled:
             return markers
-        return self.atlas_lod_display_markers(markers)
+        return self.keep_cut(*self.atlas_lod_display_markers(markers))
 
-    def atlas_lod_display_markers(self, markers: list[ImageMarker]) -> list[ImageMarker]:
-        screen_scale = self.camera.transform_scale()
-        static_markers: list[ImageMarker] = []
-        batch_markers: list[ImageMarker] = []
-        unattributed: list[ImageMarker] = []
-        for marker in markers:
-            role = marker.metadata.get("atlas_lod_role")
-            if role == "batch_position":
-                batch_markers.append(marker)
-                continue
-            if role == "unattributed":
-                unattributed.append(marker)
-                continue
-            if role == "search_map_footprint":
-                if marker.bbox is not None and screen_extent_visible(
-                    marker.bbox[2],
-                    marker.bbox[3],
-                    screen_scale=screen_scale,
-                    threshold_px=SEARCH_MAP_FOOTPRINT_MIN_SCREEN_PX,
-                ):
-                    static_markers.append(marker)
-                continue
-            if role == "search_map_tile":
-                if (
-                    self.atlas_lod_options[ATLAS_LOD_TILE_GRIDS]
-                    and marker.bbox is not None
-                    and screen_extent_visible(
-                        marker.bbox[2],
-                        marker.bbox[3],
-                        screen_scale=screen_scale,
-                        threshold_px=SEARCH_MAP_TILE_MIN_SCREEN_PX,
-                        use_short_edge=True,
-                    )
-                ):
-                    static_markers.append(marker)
-                continue
-            if role == "per_exposure":
-                width, height = marker_scene_extent(marker)
-                if (
-                    self.atlas_lod_options[ATLAS_LOD_EXPOSURES]
-                    and screen_extent_visible(
-                        width,
-                        height,
-                        screen_scale=screen_scale,
-                        threshold_px=PER_EXPOSURE_MIN_SCREEN_PX,
-                        use_short_edge=True,
-                    )
-                ):
-                    static_markers.append(marker)
-                continue
-            static_markers.append(marker)
+    def keep_cut(self, markers: list[ImageMarker], tree: MergeTree, cut: GroupCut) -> list[ImageMarker]:
+        """The batch glyphs about to be drawn come from ``tree`` at ``cut``: remember both for the next regroup."""
 
-        cluster_inputs = atlas_cluster_inputs(batch_markers)
-        scope_id = next(
-            (marker.source_object_id for marker in batch_markers if marker.source_object_id),
-            self.image.current_image_key,
+        self.drawn_tree, self.drawn_groups = tree, cut
+        return markers
+
+    def groups_at(self, scale: float, zoom: float) -> GroupCut | None:
+        """Which cut of the drawn merge tree holds at ``scale`` and logical ``zoom``."""
+
+        return groups_at(self.drawn_tree, self.drawn_groups, scale, zoom,
+                         clustering=self.atlas_lod_options[ATLAS_LOD_CLUSTER])
+
+    def atlas_lod_display_markers(
+        self,
+        markers: list[ImageMarker],
+        *,
+        scale: float | None = None,
+        zoom: float | None = None,
+        labels: bool | None = None,
+    ) -> tuple[list[ImageMarker], MergeTree, GroupCut]:
+        """The Atlas markers to draw: at the camera's scale and zoom, or at ``scale`` and ``zoom``.
+
+        Also gives the merge tree of the batch positions and the cut drawn, for
+        the caller that draws them to keep (``keep_cut``).
+        """
+
+        return atlas_display_markers(
+            markers,
+            scale=self.camera.transform_scale() if scale is None else scale,
+            zoom=self.camera.zoom if zoom is None else zoom,
+            options=self.atlas_lod_options,
+            labels=labels,
+            image_key=self.image.current_image_key,
+            cursor_id=self.interaction.keyboard_marker_id,
+            trees=self.merge_trees,
         )
-        fingerprint = marker_set_fingerprint(cluster_inputs)
-        clustering_enabled = self.atlas_lod_options[ATLAS_LOD_CLUSTER]
-        cache_key = (
-            scope_id,
-            zoom_bucket(screen_scale),
-            fingerprint,
-            clustering_enabled,
-            self.camera.zoom >= NO_CLUSTER_ABOVE_ZOOM,
-        )
-        clusters = self.cluster_cache.get(cache_key)
-        if clusters is None:
-            clusters = cluster_markers(
-                cluster_inputs,
-                transform=ScreenTransform(screen_scale, screen_scale),
-                logical_zoom=(
-                    self.camera.zoom
-                    if clustering_enabled
-                    else NO_CLUSTER_ABOVE_ZOOM + 1.0
-                ),
-            )
-            self.cluster_cache[cache_key] = clusters
-            self.cluster_compute_count += 1
-
-        # Which positions are leaves, which merge, and which get numbers is
-        # the shared Atlas rule (services/atlas_lod.py), which the PDF follows.
-        view = atlas_batch_view(
-            batch_markers,
-            unattributed,
-            screen_scale=screen_scale,
-            logical_zoom=self.camera.zoom,
-            labels=self.atlas_lod_options[ATLAS_LOD_LABELS],
-            clusters=clusters,
-        )
-        cluster_index = {id(cluster): index for index, cluster in enumerate(clusters)}
-        cluster_markers_out: list[ImageMarker] = []
-        for cluster, members in view.clusters:
-            index = cluster_index[id(cluster)]
-            summaries = [
-                f"{member.label or member.id}: {(member.status or 'unknown').title()}"
-                for member in members
-            ]
-            status_counts = dict(cluster.status_counts)
-            cluster_markers_out.append(
-                ImageMarker(
-                    id=f"{scope_id}:batch-cluster:{index}:{fingerprint[:10]}",
-                    marker_type=MarkerType.BATCH_CLUSTER,
-                    linked_object_id=None,
-                    source_object_id=str(scope_id) if scope_id is not None else None,
-                    x=cluster.centroid_scene[0],
-                    y=cluster.centroid_scene[1],
-                    radius=cluster.diameter_px / (2 * max(screen_scale, 0.01)),
-                    tooltip="\n".join(
-                        [f"{len(members)} batch positions", *summaries]
-                    ),
-                    status=cluster.status,
-                    selected=self.interaction.keyboard_marker_id
-                    == f"{scope_id}:batch-cluster:{index}:{fingerprint[:10]}",
-                    metadata={
-                        "diameter_px": cluster.diameter_px,
-                        "member_ids": cluster.member_ids,
-                        "member_bounds_scene": cluster.bounds_scene,
-                        "status_counts": status_counts,
-                        "navigation_enabled": True,
-                    },
-                )
-            )
-
-        leaves = list(view.leaves)
-        for leaf in leaves:
-            placement = view.labels.get(leaf.id)
-            if placement is None:
-                leaf.label = None
-            else:
-                leaf.metadata["atlas_label_placement"] = placement
-            leaf.selected = leaf.selected or leaf.id == self.interaction.keyboard_marker_id
-            leaf.metadata["diameter_px"] = LEAF_DIAMETER_DP
-        return static_markers + cluster_markers_out + leaves
-
-    def add_cross_marker(self, marker: ImageMarker, radius: float, color: QColor) -> None:
-        assert marker.x is not None and marker.y is not None
-        pen = QPen(color, 2.0 if marker.selected else 1.5)
-        lines = [
-            self.image.scene.addLine(marker.x - radius, marker.y - radius, marker.x + radius, marker.y + radius, pen),
-            self.image.scene.addLine(marker.x - radius, marker.y + radius, marker.x + radius, marker.y - radius, pen),
-        ]
-        for line in lines:
-            line.setZValue(22 if marker.selected else 17)
-            line.setData(0, marker)
-            line.setToolTip(marker.tooltip or marker.label or marker.marker_type)
-            self.marker_items.append(line)
-
-    def add_axis_crosshair(self, marker: ImageMarker, length: float, color: QColor) -> None:
-        """Render an axis-aligned crosshair (vertical + horizontal) for a STAGE_CROSSHAIR marker."""
-
-        assert marker.x is not None and marker.y is not None
-        pen = QPen(color, 1.6)
-        pen.setStyle(Qt.PenStyle.DashLine)
-        lines = [
-            self.image.scene.addLine(marker.x - length, marker.y, marker.x + length, marker.y, pen),
-            self.image.scene.addLine(marker.x, marker.y - length, marker.x, marker.y + length, pen),
-        ]
-        for line in lines:
-            line.setZValue(18)
-            line.setData(0, marker)
-            line.setToolTip(marker.tooltip or marker.label or "Stage origin")
-            self.marker_items.append(line)
 
     def project_marker(self, marker: ImageMarker) -> ImageMarker:
-        image_size = marker.metadata.get("image_size")
-        if not (
-            isinstance(image_size, tuple)
-            and len(image_size) == 2
-            and isinstance(image_size[0], int | float)
-            and isinstance(image_size[1], int | float)
-            and self.image.current_image_shape is not None
-        ):
-            return replace(marker, metadata=dict(marker.metadata))
-        source_width, source_height = float(image_size[0]), float(image_size[1])
-        if source_width <= 0 or source_height <= 0:
-            return replace(marker, metadata=dict(marker.metadata))
-        displayed_height, displayed_width = self.image.current_image_shape
-        scale_x = displayed_width / source_width
-        scale_y = displayed_height / source_height
-        bbox = None
-        if marker.bbox is not None:
-            x, y, width, height = marker.bbox
-            bbox = (x * scale_x, y * scale_y, width * scale_x, height * scale_y)
-        polygon = [(x * scale_x, y * scale_y) for x, y in marker.polygon] if marker.polygon else None
-        metadata = marker.metadata.copy()
-        if marker.marker_type == MarkerType.BATCH_LABEL:
-            geometry = metadata_box(metadata.get("label_source_geometry"))
-            if geometry is not None:
-                gx, gy, gw, gh = geometry
-                metadata["label_source_geometry"] = (gx * scale_x, gy * scale_y, gw * scale_x, gh * scale_y)
-            anchor = metadata_point(metadata.get("label_anchor"))
-            if anchor is not None:
-                metadata["label_anchor"] = (anchor[0] * scale_x, anchor[1] * scale_y)
-
-        return ImageMarker(
-            id=marker.id,
-            marker_type=marker.marker_type,
-            linked_object_id=marker.linked_object_id,
-            source_object_id=marker.source_object_id,
-            x=marker.x * scale_x if marker.x is not None else None,
-            y=marker.y * scale_y if marker.y is not None else None,
-            radius=marker.radius * ((scale_x + scale_y) / 2) if marker.radius is not None else None,
-            bbox=bbox,
-            polygon=polygon,
-            label=marker.label,
-            tooltip=marker.tooltip,
-            status=marker.status,
-            visible=marker.visible,
-            selected=marker.selected,
-            unresolved=marker.unresolved,
-            metadata=metadata,
-        )
-
+        """``marker`` in the shown image's pixels, by the PDF's projection; a copy when no image is shown."""
+        shape = self.image.current_image_shape
+        if shape is None:
+            return replace(marker, metadata=marker.metadata.copy())
+        return project_marker_to_size(marker, (shape[1], shape[0]))

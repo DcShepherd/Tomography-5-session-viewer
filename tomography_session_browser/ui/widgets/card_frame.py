@@ -108,7 +108,8 @@ class CardFrame(QFrame):
         resting = palette.accent_line if linked else palette.border
         hovered = palette.accent if linked else palette.accent_line
         border = blend(css_colour(resting), css_colour(hovered), self._hover_progress)
-        if self._pressed or self.hasFocus() or self.property("keyboardFocus"):
+        # Focus is the app's focus ring (batch 3), not a border colour.
+        if self._pressed:
             border = QColor(palette.accent)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

@@ -14,32 +14,25 @@ LOGGER = logging.getLogger(__name__)
 def stack_order_tilt_angles(
     tilt_series: TiltSeries,
     frame_count: int | None = None,
-    *,
-    allow_inferred: bool = False,
 ) -> tuple[list[float], str] | None:
     """Return tilt angles in image-stack order.
 
     Priority is intentionally MRC-first: the extended header is tied directly
     to the stack and is the display-order authority when valid. MDOC is a
-    fallback only; it must not reorder a valid MRC stack. Inferred angles are
-    disabled by default because frame labels should not present guessed tilt
+    fallback only; it must not reorder a valid MRC stack. Angles are never
+    inferred from the tilt range: frame labels must not present guessed tilt
     angles as measured metadata.
     """
 
-    entries = _stack_order_tilt_angle_entries(tilt_series, frame_count, allow_inferred=allow_inferred)
+    entries = _stack_order_tilt_angle_entries(tilt_series, frame_count)
     if entries is None:
         return None
     angles, _metadata_indices, source = entries
     return angles, source
 
 
-def explicit_stack_order_tilt_angles(
-    tilt_series: TiltSeries,
-    frame_count: int | None = None,
-) -> tuple[list[float], str] | None:
-    """Return only explicit per-frame tilt metadata, never inferred ranges."""
-
-    return stack_order_tilt_angles(tilt_series, frame_count, allow_inferred=False)
+#: Only explicit per-frame tilt metadata: since CC12 (28 Nov 2026) the same as ``stack_order_tilt_angles``.
+explicit_stack_order_tilt_angles = stack_order_tilt_angles
 
 
 def preloaded_stack_angles(tilt_series: TiltSeries, frame_count: int) -> tuple[tuple[float, ...], bool]:
@@ -165,17 +158,31 @@ def tilt_angle_metadata_warnings(
     elif mdoc_angles is not None and tlt_angles is not None and not _angles_close(mdoc_angles, tlt_angles):
         warnings.append("Tilt-angle conflict: MDOC and TLT file disagree; using MDOC fallback.")
 
-    if stack_order_tilt_angles(tilt_series, frame_count, allow_inferred=False) is None:
+    if stack_order_tilt_angles(tilt_series, frame_count) is None:
         warnings.append("No valid per-frame tilt-angle metadata found; displaying frames in stack order without angle labels.")
 
     return _dedupe_preserve_order(warnings)
 
 
+def has_recorded_tilt_angles(tilt_series: TiltSeries) -> bool:
+    """Whether the files hold any tilt angles, usable or not.
+
+    MRC extended-header angles, an MDOC TiltAngle, or a .rawtlt/.tlt file
+    beside the stack. With none, a missing angle is "Not recorded"; with some
+    that the app cannot use, it is "unknown" (T12).
+    """
+
+    if getattr(tilt_series.mrc_metadata, "tilt_angles", None):
+        return True
+    if any("TiltAngle" in section.metadata for section in tilt_series.sections):
+        return True
+    mrc_path = tilt_series.mrc_path
+    return mrc_path is not None and any(Path(mrc_path).with_suffix(suffix).exists() for suffix in (".rawtlt", ".tlt"))
+
+
 def _stack_order_tilt_angle_entries(
     tilt_series: TiltSeries,
     frame_count: int | None = None,
-    *,
-    allow_inferred: bool = True,
 ) -> tuple[list[float], list[int | None], str] | None:
     frame_count = frame_count or _frame_count_for(tilt_series)
     if frame_count < 1:
@@ -213,15 +220,7 @@ def _stack_order_tilt_angle_entries(
         )
         _log_stack_order(tilt_series, tlt_angles, "TLT fallback", fallback=True)
         return tlt_angles, list(range(len(tlt_angles))), "TLT fallback"
-
-    if not allow_inferred:
-        return None
-    inferred = _inferred_angles(tilt_series, frame_count)
-    if inferred is None:
-        return None
-    angles, source = inferred
-    _log_stack_order(tilt_series, angles, source, fallback=True)
-    return angles, [None] * len(angles), source
+    return None
 
 
 def _frame_count_for(tilt_series: TiltSeries) -> int:
@@ -331,18 +330,6 @@ def _tlt_stack_order_angles(tilt_series: TiltSeries, frame_count: int) -> list[f
         if angles is not None and len(angles) == frame_count and _valid_angles(angles):
             return angles
     return None
-
-
-def _inferred_angles(tilt_series: TiltSeries, frame_count: int) -> tuple[list[float], str] | None:
-    if tilt_series.tilt_range is None or frame_count < 2:
-        return None
-    low, high = tilt_series.tilt_range
-    if low >= 0 or high <= 0:
-        return None
-    step = (high - low) / (frame_count - 1)
-    if step <= 0:
-        return None
-    return [low + (step * index) for index in range(frame_count)], "inferred"
 
 
 def _numeric(value: Any) -> float | None:

@@ -41,7 +41,21 @@ from tomography_session_browser.ui.motion.branch_reveal import BranchReveal
 from tomography_session_browser.ui.motion.tokens import CAMERA_PATH_RHO
 from tomography_session_browser.ui.motion.tokens import DURATION_CAMERA_MAX_MS
 from tomography_session_browser.ui.motion.tokens import DURATION_CAMERA_MS
-from tomography_session_browser.ui.motion.tokens import DURATION_GOO_MS
+from tomography_session_browser.ui.motion.tokens import GOO_BRIDGE_REACH
+from tomography_session_browser.ui.motion.tokens import GOO_BRIDGE_WAIST
+from tomography_session_browser.ui.motion.tokens import GOO_BUDGET_FADE_MS
+from tomography_session_browser.ui.motion.tokens import GOO_CROSSFADE_MS
+from tomography_session_browser.ui.motion.tokens import GOO_FAST_SPEED
+from tomography_session_browser.ui.motion.tokens import GOO_LAND_FAST_MS
+from tomography_session_browser.ui.motion.tokens import GOO_LAND_MS
+from tomography_session_browser.ui.motion.tokens import GOO_LEAD
+from tomography_session_browser.ui.motion.tokens import GOO_LONGEST_MS
+from tomography_session_browser.ui.motion.tokens import GOO_MAX_DROPLETS
+from tomography_session_browser.ui.motion.tokens import GOO_REVEAL_FROM
+from tomography_session_browser.ui.motion.tokens import GOO_SHORTEST_MS
+from tomography_session_browser.ui.motion.tokens import GOO_SLOW_SPEED
+from tomography_session_browser.ui.motion.tokens import GOO_STAGGER_MAX
+from tomography_session_browser.ui.motion.tokens import GOO_STAGGER_MS
 from tomography_session_browser.ui.motion.tokens import DURATION_MICRO_MS
 from tomography_session_browser.ui.motion.tokens import DURATION_PANEL_MS
 from tomography_session_browser.ui.motion.tokens import DURATION_PULSE_MS
@@ -59,7 +73,7 @@ from tomography_session_browser.ui.motion.tokens import MOTION_ZOOM
 from tomography_session_browser.ui.motion.pulse import MarkerPulse
 from tomography_session_browser.ui.motion.tokens import PAGE_FADE_START_OPACITY
 from tomography_session_browser.ui.motion.fade import PageFade
-from tomography_session_browser.ui.motion.panel_slide import PanelSlide
+from tomography_session_browser.ui.motion.panel_slide import PanelGlide, PanelSlide
 from tomography_session_browser.ui.motion.fade import PictureFade
 from tomography_session_browser.ui.motion.tokens import STAGGER_MAX_ITEMS
 from tomography_session_browser.ui.motion.tokens import STAGGER_MS

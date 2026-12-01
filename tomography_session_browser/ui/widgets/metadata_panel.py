@@ -12,10 +12,12 @@ with simple, conservative heuristics:
 * a line of the form ``key: value`` becomes a key/value row;
 * a value that looks like a filesystem path is rendered with middle-elision
   and a tooltip + clipboard-copy button;
+* an indented line of a section that the window gives a factory for is the
+  factory's widget, or a plain row when it gives none (``set_section_lines``);
 * a blank line renders as vertical spacing;
 * anything else is rendered as a single muted row;
-* a ``Status`` row whose value is a status word is drawn as the header's
-  status pill, and each ``- warning`` line under ``Warnings:`` as a toned
+* a ``Status`` row whose value is a status word is drawn as the status
+  pill, and each ``- warning`` line under ``Warnings:`` as a toned
   callout (harmonisation C1), when the window supplies the tone rules;
 * a value ending in a parenthetical qualifier shows the qualifier as a muted
   second line (harmonisation E2): "6.78 Å/px" over "original 3.39 Å/px,
@@ -37,7 +39,6 @@ from tomography_session_browser.presentation.help_content import LocalBinding, I
 from tomography_session_browser.ui.file_actions import copy_text
 
 from dataclasses import dataclass, replace
-import math
 import re
 from typing import Callable, Iterable
 
@@ -58,11 +59,13 @@ from PySide6.QtWidgets import (
 
 from tomography_session_browser.ui.icons import themed_icon
 from tomography_session_browser.ui.motion import SmoothScroller
-from tomography_session_browser.presentation.design_tokens import SPACE_M, SPACE_S, SPACE_XS
+from tomography_session_browser.presentation.design_tokens import CONTEXT_LABEL_COLUMN_WIDTH, SPACE_S, SPACE_XS
 from tomography_session_browser.ui.widgets.copy_feedback import CopyFeedback
 from tomography_session_browser.ui.widgets.elided_label import ElidedLabel
 from tomography_session_browser.ui.widgets.metadata_text import display_value, clean_copied_text
 from tomography_session_browser.ui.widgets.metadata_callout import MetadataCallout
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
+from tomography_session_browser.ui.icons import icon_size
 
 _PATH_HINTS = ("/", "\\")
 _PATH_KEY_HINTS = (
@@ -93,15 +96,6 @@ _LABEL_ALIASES = {
     "Expected source": "Count source",
     "Number of frames": "Frames",
 }
-_KEY_COLUMN_MIN_WIDTH = 88
-_KEY_COLUMN_MAX_WIDTH = 240
-_KEY_COLUMN_VIEWPORT_FRACTION = 0.62
-_VALUE_COLUMN_MIN_WIDTH = 88
-# The key column fits the *typical* key, not the longest: one outlier such as
-# "Frames with parsed metadata" used to widen the column for every row and
-# squeeze each value onto three lines. The outlier key wraps instead.
-_KEY_COLUMN_PERCENTILE = 0.75
-_KEY_OUTLIER_RATIO = 1.5
 # Room between the value column and the scroll bar.
 _BODY_RIGHT_MARGIN = SPACE_S
 _EMPTY_TITLE = "No selection"
@@ -138,16 +132,57 @@ def _display_key(key: str) -> str:
     return _LABEL_ALIASES.get(key, key)
 
 
-def _key_label(key: str) -> QLabel:
+class KeyLabel(QLabel):
+    """A Context key in the fixed key column, on its value's baseline (polish batch 8, A6).
+
+    The key is caption size and the value body size; both are top-aligned, so
+    the key's first line moves down by the difference of their ascents.
+    """
+
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setObjectName("metaKey")
+        # One fixed column on every page (D9 V3.3): the values start at the same
+        # x whatever the labels are, and a long label wraps.
+        self.setFixedWidth(CONTEXT_LABEL_COLUMN_WIDTH)
+        self.setWordWrap(True)
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
+        self._value: QWidget | None = None
+
+    def align_to(self, value: QWidget) -> None:
+        """Sit on ``value``'s first baseline; the row places both at its top."""
+
+        self._value = value
+        self._align()
+
+    def baseline_offset(self) -> int:
+        """The key's top margin that puts the two first baselines on one line."""
+
+        if self._value is None:
+            return 0
+        self.ensurePolished()
+        self._value.ensurePolished()
+        return max(0, self._value.fontMetrics().ascent() - self.fontMetrics().ascent())
+
+    def _align(self) -> None:
+        offset = self.baseline_offset()
+        if self.contentsMargins().top() != offset:
+            self.setContentsMargins(0, offset, 0, 0)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt signature
+        super().showEvent(event)
+        self._align()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt signature
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._align()
+
+
+def _key_label(key: str) -> KeyLabel:
     # No trailing colon: the key column already separates key from value.
-    label = QLabel(_display_key(key))
-    label.setObjectName("metaKey")
-    label.setMinimumWidth(_KEY_COLUMN_MIN_WIDTH)
-    label.setMaximumWidth(_KEY_COLUMN_MAX_WIDTH)
-    label.setWordWrap(True)
-    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-    label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
-    return label
+    return KeyLabel(_display_key(key))
 
 
 def _looks_like_path(key: str, value: str) -> bool:
@@ -330,19 +365,20 @@ class _PathRow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(SPACE_S)
 
-        layout.addWidget(_key_label(key))
+        key_label = _key_label(key)
+        layout.addWidget(key_label, alignment=Qt.AlignmentFlag.AlignTop)
 
         self._value = _PathValueLabel(value, mode=Qt.TextElideMode.ElideMiddle, parent=self)
         self._value.setObjectName("metaValuePath")
-        layout.addWidget(self._value, stretch=1)
+        layout.addWidget(self._value, stretch=1, alignment=Qt.AlignmentFlag.AlignTop)
+        key_label.align_to(self._value)
 
         copy_button = QToolButton(self)
         copy_button.setObjectName("metaCopyButton")
-        copy_button.setIcon(themed_icon("copy", size=14))
-        copy_button.setIconSize(QSize(14, 14))
+        copy_button.setIcon(themed_icon("copy", size=ICON_STANDARD))
+        copy_button.setIconSize(icon_size(ICON_STANDARD))
         copy_button.setToolTip("Copy full path")
         copy_button.setAccessibleName(f"Copy {key.lower()}")
-        copy_button.setCursor(Qt.CursorShape.PointingHandCursor)
         copy_button.setFixedSize(28, 28)
         self._copy_button = copy_button
         self._copy_feedback = CopyFeedback(copy_button)
@@ -369,12 +405,14 @@ class _KeyValueRow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(SPACE_S)
 
-        layout.addWidget(_key_label(key))
+        key_label = _key_label(key)
+        layout.addWidget(key_label)
 
         column = QVBoxLayout()
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
         self._value_label = _ValueLabel("", None, self, single_line=key in _IDENTITY_KEYS)
+        key_label.align_to(self._value_label)
         column.addWidget(self._value_label)
         # A trailing "(…)" qualifier, on its own muted line.
         self._detail_label = QLabel(self)
@@ -412,7 +450,7 @@ class _KeyValueRow(QWidget):
 
 
 class _StatusRow(QWidget):
-    """``Status`` as the header's pill: one status, drawn one way (C1)."""
+    """``Status`` as a pill, in the list row badge's tone: one status, drawn one way (C1)."""
 
     def __init__(self, key: str, value: str, tone: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -443,10 +481,16 @@ class _StatusRow(QWidget):
             style.polish(self._pill)
 
 
+#: A label whose QSS has padding has a frame width, and Qt then indents its text by
+#: half an "x": 3 px off the pane's left edge (polish batch 8, A1). Indent 0 keeps it on the edge.
+NO_INDENT = 0
+
+
 class _SectionHeader(QLabel):
     def __init__(self, text: str, parent: QWidget | None = None) -> None:
         super().__init__(text, parent)
         self.setObjectName("metaSection")
+        self.setIndent(NO_INDENT)
 
 
 class _FoldHeader(QLabel):
@@ -457,9 +501,9 @@ class _FoldHeader(QLabel):
     def __init__(self, title: str, expanded: bool, parent: QWidget | None = None) -> None:
         super().__init__("", parent)
         self.setObjectName("metaSection")
+        self.setIndent(NO_INDENT)
         self._title = title
         self._expanded = expanded
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._refresh()
 
@@ -506,7 +550,7 @@ class _RowSpec:
     in place without rebuilding the widget.
     """
 
-    kind: str  # "section" | "fold" | "kv" | "path" | "plain" | "spacer" | "status" | "callout" | "action"
+    kind: str  # "section" | "fold" | "kv" | "path" | "plain" | "spacer" | "status" | "callout" | "action" | "line"
     signature: tuple
     value: str
     indented: bool
@@ -538,13 +582,13 @@ class MetadataPanel(QWidget):
         # repeating the heading.
         self._title = ElidedLabel(_EMPTY_TITLE, mode=Qt.TextElideMode.ElideRight, parent=self)
         self._title.setObjectName("contextTitle")
+        self._title.setIndent(NO_INDENT)
         outer.addWidget(self._title)
 
         self._content: QWidget | None = None
         self._scroll = QScrollArea(self)
         self._scroll.setObjectName("metadataScroll")
         self._scroll.viewport().setObjectName("metadataViewport")
-        self._scroll.viewport().installEventFilter(self)
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -568,13 +612,15 @@ class MetadataPanel(QWidget):
         # opening the header once is not undone by the next selection.
         self._unfolded: set[str] = set()
         # Tone rules supplied by the window (the panel has no domain imports):
-        # a status word to the header pill's tone, a warning to its
+        # a status word to the status pill's tone, a warning to its
         # dashboard tone. Without them, rows render as plain key/values.
         self._status_tone: Callable[[str], str | None] | None = None
         self._warning_tone: Callable[[str], str] | None = None
         # Controls the window adds under a key's value, by key: ``factory(path)``
         # gets the folder path of the row's section and gives a widget or None.
         self._row_actions: dict[str, Callable[[str], QWidget | None]] = {}
+        # The widgets the window makes for a section's lines, by section title.
+        self._section_lines: dict[str, Callable[[int, str], QWidget | None]] = {}
 
         self._placeholder = "Metadata, warnings, and linked objects will appear here."
         self.set_text(self._placeholder)
@@ -596,7 +642,7 @@ class MetadataPanel(QWidget):
             self._title.setVisible(shown)
 
     def set_status_tone(self, rule: Callable[[str], str | None] | None) -> None:
-        """``rule(word)`` is the header pill's tone for a status word, or None."""
+        """``rule(word)`` is the status pill's tone for a status word, or None."""
 
         self._status_tone = rule
 
@@ -616,6 +662,16 @@ class MetadataPanel(QWidget):
             self._row_actions.pop(key, None)
         else:
             self._row_actions[key] = factory
+
+    def set_section_lines(self, section: str, factory: Callable[[int, str], QWidget | None]) -> None:
+        """Each indented line under ``section`` is what ``factory(index, text)`` makes, or plain text for None.
+
+        The factory decides from typed records by ``index``, never from the
+        text. A row stays while its text is the same, so its actions ask for
+        the described item when they run.
+        """
+
+        self._section_lines[section] = factory
 
     def set_content(self, content: QWidget, text: str) -> None:
         """Publish a typed presenter's widget and its canonical copied text.
@@ -657,9 +713,10 @@ class MetadataPanel(QWidget):
             self._clear()
             for spec in specs:
                 widget = self._build_widget(spec)
-                if spec.fold and spec.fold not in self._unfolded:
-                    widget.setVisible(False)
                 self._add(widget)
+                # Shown now, not by the layout's queued show: a picture taken
+                # before the next event turn (the Context glide's) has the rows (J1).
+                widget.setVisible(not (spec.fold and spec.fold not in self._unfolded))
                 self._row_specs.append(spec)
                 self._row_widgets.append(widget)
             self._finalize()
@@ -668,17 +725,7 @@ class MetadataPanel(QWidget):
 
     def refresh_theme(self) -> None:
         for button in self.findChildren(QToolButton, "metaCopyButton"):
-            button.setIcon(themed_icon("copy", size=14))
-        self._update_key_column_width()
-
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt signature
-        super().resizeEvent(event)
-        self._update_key_column_width()
-
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt signature
-        if watched is self._scroll.viewport() and event.type() == QEvent.Type.Resize:
-            self._update_key_column_width()
-        return super().eventFilter(watched, event)
+            button.setIcon(themed_icon("copy", size=ICON_STANDARD))
 
     # ----- legacy / Qt-style accessors --------------------------------------
     # The panel replaces a QLabel + QPlainTextEdit pair. Older callers expect
@@ -707,6 +754,9 @@ class MetadataPanel(QWidget):
                 continue
             widget = item.widget()
             if widget is not None:
+                # Hidden now: a picture taken before the deferred delete
+                # (the Context glide's) must not paint the old row (J1).
+                widget.hide()
                 widget.deleteLater()
         self._row_specs = []
         self._row_widgets = []
@@ -716,40 +766,9 @@ class MetadataPanel(QWidget):
         self._body_layout.insertWidget(self._body_layout.count() - 1, widget)
 
     def _finalize(self) -> None:
-        # Every row owns its own horizontal layout, so Qt cannot align their
-        # first columns for us. Derive one shared width from the rendered font
-        # and the current viewport before laying the body out.
-        self._update_key_column_width()
+        # Every row owns its own horizontal layout; the key labels share one
+        # fixed width (``CONTEXT_LABEL_COLUMN_WIDTH``), so the columns align.
         self._body.adjustSize()
-
-    def _update_key_column_width(self) -> None:
-        labels = self.findChildren(QLabel, "metaKey")
-        if not labels:
-            return
-        viewport_width = self._scroll.viewport().width()
-        if viewport_width <= 0:
-            return
-
-        widths = sorted(
-            label.fontMetrics().horizontalAdvance(label.text()) + 4
-            for label in labels
-        )
-        # Fit every ordinary key on one line, but let a genuine outlier (much
-        # longer than the typical key) wrap rather than squeezing every value.
-        typical = widths[max(0, math.ceil(len(widths) * _KEY_COLUMN_PERCENTILE) - 1)]
-        required = max(width for width in widths if width <= typical * _KEY_OUTLIER_RATIO)
-        viewport_width -= _BODY_RIGHT_MARGIN
-        available = max(_KEY_COLUMN_MIN_WIDTH, viewport_width - _VALUE_COLUMN_MIN_WIDTH)
-        responsive_cap = max(
-            _KEY_COLUMN_MIN_WIDTH,
-            int(viewport_width * _KEY_COLUMN_VIEWPORT_FRACTION),
-        )
-        width = max(
-            _KEY_COLUMN_MIN_WIDTH,
-            min(required, available, responsive_cap, _KEY_COLUMN_MAX_WIDTH),
-        )
-        for label in labels:
-            label.setFixedWidth(width)
 
     def _set_unfolded(self, title: str, expanded: bool) -> None:
         """Show or hide the rows under a folded section's header."""
@@ -773,7 +792,7 @@ class MetadataPanel(QWidget):
                 return False
             # ``plain`` and ``section`` rows have no separate value slot, so
             # any text change is a structural change for those kinds.
-            if new_spec.kind in {"plain", "section", "fold", "spacer", "action"}:
+            if new_spec.kind in {"plain", "section", "fold", "spacer", "action", "line"}:
                 continue
             # For kv/path the indent class is part of the structure (it
             # changes contentsMargins, which we don't update in place).
@@ -837,6 +856,9 @@ class MetadataPanel(QWidget):
             action = factory(folder) if factory is not None and folder else None
             if action is not None:
                 row.add_action(action)
+        elif spec.kind == "line":
+            _kind, title, index, text = spec.signature
+            row = self._section_lines[title](index, text) or _PlainRow(text)
         elif spec.kind == "kv":
             row = _KeyValueRow(spec.signature[1], spec.value, spec.tooltip)
         elif spec.kind == "status":
@@ -845,14 +867,15 @@ class MetadataPanel(QWidget):
             row = MetadataCallout(spec.value, spec.tone or "warn")
         else:  # plain
             row = _PlainRow(spec.value)
-        if spec.indented:
-            row.setContentsMargins(SPACE_M, 0, 0, 0)
+        # No indent under a section (polish batch 8, A1): the pane heading,
+        # section headings, keys and lines share one left edge, values a second.
         return row
 
     def _parse(self, lines: Iterable[str]) -> Iterable[_RowSpec]:
         section = ""
         # The folder path a row action belongs to: the last Path row of its block.
         folder = ""
+        line_index = 0
         for raw in lines:
             line = raw.rstrip()
             if not line.strip():
@@ -870,6 +893,10 @@ class MetadataPanel(QWidget):
                 warning = stripped[len(_WARNING_PREFIX):].strip()
                 yield _RowSpec("callout", ("callout", warning), warning, indented, tone=self._warning_tone(warning))
                 continue
+            if indented and section in self._section_lines:
+                yield _RowSpec("line", ("line", section, line_index, stripped), stripped, indented)
+                line_index += 1
+                continue
             if ":" in stripped:
                 key, _, value = stripped.partition(":")
                 key = key.strip()
@@ -877,6 +904,7 @@ class MetadataPanel(QWidget):
                 if value == "":
                     if not indented:
                         section = key
+                        line_index = 0
                     kind = "fold" if not indented and key in _FOLDED_SECTIONS else "section"
                     yield _RowSpec(kind, (kind, key), key, indented)
                     continue

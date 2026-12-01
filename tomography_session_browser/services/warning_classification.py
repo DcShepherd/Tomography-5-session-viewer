@@ -61,8 +61,7 @@ class WarningRule:
     patterns: tuple[str, ...]
 
 
-# Ordered: more specific rules go first so that e.g. "wide drift" matches
-# the defocus-drift rule rather than the generic "drift" catch-all.
+# Ordered: more specific rules go first; the first match wins.
 _RULES: tuple[WarningRule, ...] = (
     # First: the exception text quoted after "skipped:" is arbitrary and must
     # not decide the category (a "... failed ..." in it read as a failed
@@ -82,31 +81,22 @@ _RULES: tuple[WarningRule, ...] = (
         severity="warning",
         explanation="One or more numeric MDOC fields contained NaN; "
                     "those values are excluded from summaries.",
+        # The MDOC parser's words, and Context's rewrite of them: a bare "nan"
+        # let a file or folder name decide the category.
         patterns=(
-            r"\bnan\b",
-            r"non-?finite",
-            r"not a number",
+            r"\b(nan|non-finite) value omitted\b",
+            r"^(multiple )?nan values? detected in ",
         ),
     ),
     WarningRule(
-        category="Wide defocus drift",
-        severity="warning",
-        explanation="Defocus across the tilt series spans more than the typical range.",
-        patterns=(r"wide.*drift", r"defocus drift"),
-    ),
-    WarningRule(
-        category="Failed tilt series collection",
+        category="Failed batch without a search map",
         severity="error",
-        explanation="Acquisition stopped before enough tilt images were captured.",
-        patterns=(
-            r"fewer than \d+ images",
-            r"likely aborted",
-            r"only \d+ tilt images? present",
-            r"no tilt images on disk",
-            # The dashboard's own note about an inferred failed batch. A bare
-            # "failed" used to sit here and claimed any warning containing it.
-            r"^failed batch\b",
-        ),
+        explanation="An inferred failed batch could not be linked to a search map. "
+                    "The batch name comes from the tilt series name.",
+        # The dashboard's own note about an inferred failed batch. Anchored: a
+        # bare "failed" claimed any warning containing it. A failed series'
+        # validation reason is not a recorded warning.
+        patterns=(r"^failed batch\b",),
     ),
     WarningRule(
         category="Incomplete MRC data",
@@ -115,9 +105,7 @@ _RULES: tuple[WarningRule, ...] = (
                     "frames are not on disk.",
         patterns=(r"mrc data block is incomplete",),
     ),
-    # Before the missing-file rules: "MDOC Binning is missing; using x.mrc
-    # pixel size" is a settings conflict, not a missing MRC or MDOC. The
-    # look-behind leaves "Tilt-angle conflict" to the tilt-angle rule.
+    # The look-behind leaves "Tilt-angle conflict" to the tilt-angle rule.
     WarningRule(
         category="Acquisition metadata conflict",
         severity="warning",
@@ -134,13 +122,7 @@ _RULES: tuple[WarningRule, ...] = (
         category="Missing MRC file",
         severity="error",
         explanation="The .mrc stack referenced by the session was not found on disk.",
-        patterns=(
-            r"no stack on disk",
-            r"mrc.*missing",
-            r"missing.*mrc",
-            r"mrc file.*not found",
-            r"has no matching mrc stack",
-        ),
+        patterns=(r"has no matching mrc stack",),
     ),
     WarningRule(
         category="Missing MDOC file",
@@ -148,9 +130,9 @@ _RULES: tuple[WarningRule, ...] = (
         explanation="The .mdoc sidecar is absent; per-tilt metadata is unavailable.",
         patterns=(
             r"no matching mdoc",
-            r"mdoc (file|sidecar) is missing",
+            # A tomogram's link issue ("... missing MDOC ZValue indexes"): not a
+            # recorded warning, but its Context callout takes this colour.
             r"missing (an? )?(\.)?mdoc",
-            r"mdoc has no sections",
             r"could not read mdoc file",
         ),
     ),
@@ -172,7 +154,6 @@ _RULES: tuple[WarningRule, ...] = (
             # to "Other".
             r"tilt[-\s]?angles?",
             r"\btlt\b.*(count|invalid|ignored|disagree)",
-            r"frame order without angle",
             r"alpha_tilt",
         ),
     ),
@@ -219,7 +200,6 @@ _RULES: tuple[WarningRule, ...] = (
             r"no exposure image",
             r"no searchmap\.(jpg|mrc)",
             r"no displayable (mrc|jpg)",
-            r"missing.*image",
         ),
     ),
     # NB: this rule is more specific than "Atlas files not found" and must
@@ -245,7 +225,6 @@ _RULES: tuple[WarningRule, ...] = (
         explanation="The Atlas folder or Atlas.dm/atlas.xml file is missing.",
         patterns=(
             r"atlas.*(not found|missing|no parseable)",
-            r"no atlas folder",
             r"no parseable atlas",
             r"no atlas_\S*\.(jpg|mrc)",
         ),
@@ -254,26 +233,15 @@ _RULES: tuple[WarningRule, ...] = (
         category="Missing metadata files",
         severity="warning",
         explanation="An expected XML/JSON metadata file (Session.dm, SearchMap.xml, ...) is missing.",
-        patterns=(
-            r"no \.xml",
-            r"missing metadata",
-            r"\.dm.*not found",
-            r"metadata.*(missing|absent|unavailable)",
-            r"could not (parse|read).*metadata xml",
-        ),
+        patterns=(r"could not (parse|read).*metadata xml",),
     ),
     WarningRule(
         category="Unrecognised folder layout",
         severity="warning",
         explanation="A folder did not match a known Tomography 5 session layout.",
-        # About folders only: a bare "unsupported" or "unrecognised" claimed
-        # MRC-header and MDOC-line warnings.
-        patterns=(
-            r"did not match a known",
-            r"not a folder",
-            r"unrecogni[sz]ed (folder|layout)",
-            r"unsupported (folder|layout)",
-        ),
+        # The scanner's words only: a bare "unsupported" or "unrecognised"
+        # claimed MRC-header and MDOC-line warnings.
+        patterns=(r"did not match a known",),
     ),
 )
 

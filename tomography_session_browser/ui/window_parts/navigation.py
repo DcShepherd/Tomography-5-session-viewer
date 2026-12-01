@@ -17,6 +17,7 @@ from tomography_session_browser.ui.shell.chrome import (
     TAB_LABELS,
 )
 from tomography_session_browser.domain.markers import (
+    BATCH_GLYPH_ROLES,
     ImageMarker,
     MarkerType,
     SelectionState,
@@ -49,10 +50,14 @@ from tomography_session_browser.presentation.workspace import (
 from tomography_session_browser.services.markers.builders import markers_for_object
 from tomography_session_browser.services.markers.context import MarkerContext
 from tomography_session_browser.services.navigation.arrival import (
-    marker_id_for_batch_position_navigation,
+    batch_arrival,
+    batch_position_arrival,
 )
-from tomography_session_browser.services.navigation.resolution import navigation_resolution_from_candidates, navigable_resolution
+from tomography_session_browser.services.navigation.exposures import EXPOSURE_SEARCH_MISSING
+from tomography_session_browser.services.navigation.resolution import navigable_resolution
 from tomography_session_browser.services.navigation import (
+    Arrival,
+    NoArrival,
     ExposureTiltSeriesResolution,
     NavigationResolution,
     resolve_batch_position_overview,
@@ -126,7 +131,7 @@ class MarkerNavigation(QObject):
         self.open_resolved_destination(
             search_map,
             message=f"Opened search map {self.parts.scopes.label_for(search_map)} for batch position {self.parts.scopes.label_for(batch)}.",
-            arrival=lambda: self.marker_id_for_batch_position_navigation(search_map, batch, context=context),
+            arrival=lambda: self.batch_position_arrival(search_map, batch, context=context),
         )
 
 
@@ -142,30 +147,35 @@ class MarkerNavigation(QObject):
     def resolve_action_target(self, identifier: str | None, *, entity_type: type | tuple[type, ...] | None = None,
                               source: Any = None) -> NavigationResolution:
         """ID-originated actions must establish uniqueness in their source scope."""
-        workspace = self.state.review.workspace
-        candidates = [value for value in workspace.find_candidates(identifier)
-                      if entity_type is None or isinstance(value, entity_type)]
-        scope = self.parts.scopes.context_for_object(source) if source is not None else self.state.review.scope
-        members = workspace.members_for(source) if source is not None else ()
-        scoped = [value for value in candidates if (
-            any(workspace.sample_contains(sample, value) for sample in members)
-            if members else workspace.contains(scope, value)
-        )]
-        return navigation_resolution_from_candidates(
-            scoped or candidates, provenance="action.source_scope+id",
-            navigable_explanation="Unique destination in the source scope.",
-            ambiguous_prefix="Ambiguous destination ID", unresolved_explanation="The requested item could not be resolved in the loaded sessions.",
-        )
+        return self.navigation_context(source).resolve_action_target(identifier, entity_type=entity_type, source=source)
 
     def open_resolved_destination(self, target: Any, *, message: str,
                                   frame_index: int | None = None, highlight_summary: bool = False,
-                                  arrival: Callable[[], str | None] | None = None, frame: bool = False) -> None:
+                                  arrival: Callable[[], Arrival | NoArrival] | None = None) -> None:
+        """Open ``target`` at fit; ``arrival``, when given, is the marker it lands on."""
         resolution = navigable_resolution(target, provenance="action.resolved", explanation=message)
         self.execute_planned_jump(target, "destination", Jump(
-            resolution, message, arrival=arrival, frame=frame, message=message,
+            resolution, message, arrival=arrival, frame=False, message=message,
             frame_index=frame_index, highlight_summary=highlight_summary,
         ))
 
+    def batch_arrival_for(self, target: Any) -> Callable[[], Arrival | NoArrival] | None:
+        """The Batch-tab arrival for an opener with no exposure evidence (a
+        marker, tree Enter, the dashboard): the batch image's markers, given to
+        the one arrival rule. ``None`` for any other destination."""
+        if not isinstance(target, BatchPosition):
+            return None
+        return lambda: batch_arrival(
+            target, markers_for_object(target, context=self.marker_context_for_batch_position(target)))
+
+
+    def apply_arrival(self, target: Any, arrival: Callable[[], Arrival | NoArrival] | None) -> None:
+        """Select ``arrival``'s marker on the tab showing ``target``, at fit
+        (tree Enter, which opens its row without a planned jump)."""
+        tab = self.ui.viewer_tabs.get(tab_label_for_object(target) or "")
+        result = arrival() if arrival is not None else None
+        if tab is not None and isinstance(result, Arrival):
+            tab.select_marker(result.marker_id, arrive=True, frame=False)
 
     def navigation_plan_for(self, source: Any) -> Mapping[JumpKey, Jump]:
         """The item's planned jumps; each tab's last plan is reused while its inputs
@@ -206,7 +216,7 @@ class MarkerNavigation(QObject):
     def viewer_navigation_actions(self, value: Any) -> list[ViewerNavigationAction]:
         return [ViewerNavigationAction(key, f"\u2197 {JUMP_LABELS[key]}",
                                        enabled=jump.enabled, tooltip=jump.tooltip,
-                                       selection_required=jump.resolution.selection_required)
+                                       selection_needed=jump.resolution.selection_needed)
                 for key, jump in self.parts.navigation.navigation_plan_for(value).items()]
 
 
@@ -338,14 +348,14 @@ class MarkerNavigation(QObject):
         return self.state.viewer.failed_tilt_ids_cache
 
 
-    def marker_id_for_batch_position_navigation(
+    def batch_position_arrival(
         self,
         target: Any,
         batch_position: BatchPosition,
         *,
         context: MarkerContext,
-    ) -> str | None:
-        return marker_id_for_batch_position_navigation(
+    ) -> Arrival | NoArrival:
+        return batch_position_arrival(
             target, batch_position,
             markers=navigation_markers(target, context),
         )
@@ -415,7 +425,7 @@ class MarkerNavigation(QObject):
 
 
     def select_marker(self, marker: ImageMarker, *, navigate: bool) -> None:
-        if marker.metadata.get("atlas_lod_role") in {"batch_position", "unattributed"}:
+        if marker.metadata.get("atlas_lod_role") in BATCH_GLYPH_ROLES:
             if not bool(marker.metadata.get("navigation_enabled", False)):
                 message = str(
                     marker.metadata.get("navigation_explanation")
@@ -427,6 +437,13 @@ class MarkerNavigation(QObject):
                 return
             if navigate and self.parts.navigation.open_atlas_batch_overview(marker):
                 return
+        if (navigate and marker.marker_type == MarkerType.BATCH_POSITION
+                and TAB_LABELS[self.ui.tabs.currentIndex()] in {TabKey.OVERVIEW, TabKey.SEARCH_MAP}):
+            # The Linked Batch button's own planned jump: the same batch, the
+            # same arrival on its first exposure area.
+            source = self.current_source()
+            if isinstance(source, Overview | SearchMap) and self.run_marker_plan(source, "batch", marker):
+                return
         open_exposure_search_tile = navigate and self.parts.navigation.should_open_search_tile_from_exposure_marker(marker)
         open_exposure_tilt = navigate and not open_exposure_search_tile and self.parts.navigation.should_open_tilt_from_exposure_marker(marker)
         refusal: NavigationResolution | None = None
@@ -434,23 +451,7 @@ class MarkerNavigation(QObject):
             # The Search button's own planned jump: the same destination, the
             # same refusal when it is ambiguous, the same arrival (rule 6b).
             source = self.parts.navigation.exposure_search_source(marker)
-            jump = (
-                plan_jumps(source, self.state.review.workspace, self.state.review.scope, marker,
-                           failed_tilt_ids=self.parts.navigation.failed_tilt_ids(),
-                           marker_provider=markers_for_object).get("search")
-                if source is not None else None
-            )
-            if jump is not None:
-                target = jump.resolution.target if jump.resolution.navigable else None
-                self.state.viewer.selection_state = SelectionState(
-                    selected_object_type=type(target).__name__ if target is not None else None,
-                    selected_object_id=getattr(target, "id", None) or marker.linked_object_id,
-                    selected_marker_id=marker.id,
-                    source="marker-open",
-                )
-                if target is not None:
-                    self.state.dashboard.dashboard_scope_prefers_tree = True
-                self.parts.navigation.execute_planned_jump(source, "search", jump)
+            if source is not None and self.run_marker_plan(source, "search", marker):
                 return
             linked = None
         elif open_exposure_tilt:
@@ -477,7 +478,7 @@ class MarkerNavigation(QObject):
                 refusal.explanation if refusal is not None and refusal.explanation else
                 "No linked tilt series found for this exposure area."
                 if open_exposure_tilt
-                else "No linked search item found for this exposure area."
+                else EXPOSURE_SEARCH_MISSING
                 if open_exposure_search_tile
                 else "Marker link could not be resolved."
             )
@@ -503,7 +504,29 @@ class MarkerNavigation(QObject):
             return
         self.state.dashboard.dashboard_scope_prefers_tree = True
         kind = entity_display_label_singular(tab_label_for_object(linked))
-        self.open_resolved_destination(linked, message=f"Opened {kind} {self.parts.scopes.label_for(linked)} from marker.")
+        self.open_resolved_destination(linked, message=f"Opened {kind} {self.parts.scopes.label_for(linked)} from marker.",
+                                       arrival=self.batch_arrival_for(linked))
+
+    def run_marker_plan(self, source: Overview | SearchMap, key: JumpKey, marker: ImageMarker) -> bool:
+        """Run the planned ``key`` jump from ``source`` with ``marker`` selected,
+        as its Linked button does. ``False`` when the plan has no such jump."""
+
+        jump = plan_jumps(source, self.state.review.workspace, self.state.review.scope, marker,
+                          failed_tilt_ids=self.parts.navigation.failed_tilt_ids(),
+                          marker_provider=markers_for_object).get(key)
+        if jump is None:
+            return False
+        target = jump.resolution.target if jump.resolution.navigable else None
+        self.state.viewer.selection_state = SelectionState(
+            selected_object_type=type(target).__name__ if target is not None else None,
+            selected_object_id=getattr(target, "id", None) or marker.linked_object_id,
+            selected_marker_id=marker.id,
+            source="marker-open",
+        )
+        if target is not None:
+            self.state.dashboard.dashboard_scope_prefers_tree = True
+        self.parts.navigation.execute_planned_jump(source, key, jump)
+        return True
 
 
     def open_atlas_batch_overview(self, marker: ImageMarker) -> bool:
@@ -528,10 +551,11 @@ class MarkerNavigation(QObject):
             selected_marker_id=marker.id, source="atlas-batch-marker",
         )
         self.state.dashboard.dashboard_scope_prefers_tree = True
-        def arrival() -> str | None:
+        def arrival() -> Arrival | NoArrival:
             markers = markers_for_object(overview, context=self.marker_context_for_overview(overview))
-            return next((candidate.id for candidate in markers
-                         if candidate.marker_type == MarkerType.BATCH_POSITION and candidate.linked_object_id == batch.id), None)
+            marker_id = next((candidate.id for candidate in markers
+                              if candidate.marker_type == MarkerType.BATCH_POSITION and candidate.linked_object_id == batch.id), None)
+            return Arrival(marker_id) if marker_id is not None else NoArrival("unmatched")
         self.open_resolved_destination(
             overview,
             message=f"Opened overview {self.parts.scopes.label_for(overview)} for batch position {self.parts.scopes.label_for(batch)}.",

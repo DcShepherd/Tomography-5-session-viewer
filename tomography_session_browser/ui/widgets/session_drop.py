@@ -52,6 +52,7 @@ from tomography_session_browser.services.session_intake import (
 from tomography_session_browser.ui.icons import themed_icon
 from tomography_session_browser.ui.motion import TICKER, ease_out_cubic, motion_enabled
 from tomography_session_browser.presentation.design_tokens import (
+    RADIUS_BADGE,
     RADIUS_CONTROL,
     SPACE_L,
     SPACE_M,
@@ -255,7 +256,6 @@ class GlyphButton(QAbstractButton):
         self.setAccessibleName(accessible_name)
         self.setToolTip(accessible_name)
         self.setFixedSize(size, size)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
 
@@ -556,7 +556,7 @@ class SessionDropOverlay(QWidget):
     def _row_note(folder: DroppedFolder) -> str:
         """The row's second line: why it will not load, or that the load will ask (D14 a)."""
 
-        return folder.reason if folder.problem else SELECT_AFTER_RELEASE if folder.asks else ""
+        return folder.reason if folder.problem else SELECT_AFTER_RELEASE if folder.will_ask else ""
 
     def _shown_rows(
         self, folders: Sequence[DroppedFolder], width: float, available: float, name_font: QFont, note_font: QFont
@@ -668,18 +668,18 @@ class SessionDropOverlay(QWidget):
 
         centre_y = rect.center().y()
         badge = self._badge_rect(rect, name_font, note_font)
-        if folder.asks:
+        if folder.will_ask:
             dashed = QPen(warn, 1.0)
             dashed.setStyle(Qt.PenStyle.DashLine)
             painter.setPen(dashed)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(badge.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS_CONTROL, RADIUS_CONTROL)
+            painter.drawRoundedRect(badge.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS_BADGE, RADIUS_BADGE)
             painter.setPen(warn)
             badge_text = folder.badge
         elif folder.badge:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(palette.surface_hi))
-            painter.drawRoundedRect(badge, RADIUS_CONTROL, RADIUS_CONTROL)
+            painter.drawRoundedRect(badge, RADIUS_BADGE, RADIUS_BADGE)
             painter.setPen(QColor(palette.text))
             badge_text = folder.badge
         else:
@@ -687,14 +687,14 @@ class SessionDropOverlay(QWidget):
             dashed.setStyle(Qt.PenStyle.DashLine)
             painter.setPen(dashed)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(badge.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS_CONTROL, RADIUS_CONTROL)
+            painter.drawRoundedRect(badge.adjusted(0.5, 0.5, -0.5, -0.5), RADIUS_BADGE, RADIUS_BADGE)
             painter.setPen(QColor(palette.text_muted))
             badge_text = "–"
         painter.setFont(badge_font)
         painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, badge_text)
 
         mark = QRectF(rect.right() - 10.0 - 16.0, centre_y - 8.0, 16.0, 16.0)
-        if folder.asks:
+        if folder.will_ask:
             paint_glyph(painter, "help-circle", mark, warn, stroke=1.8)
         elif folder.ready:
             paint_glyph(painter, "check-circle", mark, tone_colour(palette, "valid"), stroke=1.8)

@@ -1,5 +1,10 @@
 """Responsive toolbar, tab counts, dock widths and transient context drawer.
 
+The Context panel's placement (its dock, stacked under a short list, or the
+drawer) is one ``Placement``, decided and written by ``ContextPlacement``
+(``ui/shell/context_placement.py``), which chrome builds. Chrome reads it, and
+does the drawer's widget work when the owner asks.
+
 Owns layout state only. Scope/count queries and loading/viewport callbacks are
 injected; this component neither derives scientific links nor rebuilds viewers.
 """
@@ -8,6 +13,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from PySide6.QtCore import QRect, QSize, Qt, QSignalBlocker
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QTabWidget, QToolBar, QToolButton, QWidget
@@ -37,25 +43,24 @@ from tomography_session_browser.ui.widgets.panel_drawer import (
     CONTEXT_DRAWER_MIN_WIDTH_PX,
     PanelDrawer,
     WatchedGeometry,
-    context_panel_as_drawer,
 )
 from tomography_session_browser.ui.widgets.context_header import ContextHeader
+from tomography_session_browser.ui.widgets.sliding_tab_bar import SlidingTabBar
 from tomography_session_browser.presentation.tab_keys import TabKey, available_tab_keys
 from tomography_session_browser.ui.tab_registry import TAB_SPECS
 from tomography_session_browser.ui.shell.side_column import SideColumn
+from tomography_session_browser.ui.shell.context_placement import CONTEXT_DOCK_WIDTH, ContextPlacement, Placement
+from tomography_session_browser.ui.shell.work_area import WorkArea
 
-# Proportional panels keep the context metadata's 300 px floor. User drags
+if TYPE_CHECKING:
+    from tomography_session_browser.ui.viewer.viewer_tab import ViewerTab
+
+# Proportional panels (Context's is ``CONTEXT_DOCK_WIDTH``). User drags
 # override these transient defaults without changing the saved preferences.
-CONTEXT_DOCK_MIN_WIDTH_PX = 300
 PROJECT_DOCK_WIDTH = (220, 0.15, 360)
-CONTEXT_DOCK_WIDTH = (CONTEXT_DOCK_MIN_WIDTH_PX, 0.19, 460)
 DOCK_DRAG_TOLERANCE_PX = 4
-# A pair of wide docks can leave almost no workspace; never report the window
-# width as a fallback in that case.
-WORKSPACE_MIN_PX = 1
 # QSS padding, overflow room and workspace margins beyond the measured items.
 TOOLBAR_CHROME_PX = 40
-TAB_BAR_CHROME_PX = 24
 #: The steps whose texts are measured; the active step is made from two of them.
 TAB_WIDTH_VARIANTS = (TAB_STEP_FULL, TAB_STEP_SHORT, TAB_STEP_NAMES, TAB_STEP_COUNT, TAB_STEP_ICON)
 #: Distinct texts kept: counts make them unbounded across scopes; one scope uses about 40.
@@ -86,9 +91,8 @@ class ShellChrome:
         settings: Settings, save_settings: Callable[[Settings], None],
         loading_active: Callable[[], bool], ride_along: Callable[[], None],
         counts_for_scope: Callable[[], Mapping[str, int]],
-        list_column_rect: Callable[[], QRect | None],
-        has_sources: Callable[[], bool],
-        processing_scope: Callable[[], bool] = lambda: False,
+        work: WorkArea, has_sources: Callable[[], bool], processing_scope: Callable[[], bool],
+        viewer_tabs: Callable[[], Mapping[TabKey, ViewerTab]], current_key: Callable[[], TabKey | None],
     ) -> None:
         self.window = window
         self.project_dock, self.context_dock = project_dock, context_dock
@@ -99,12 +103,14 @@ class ShellChrome:
         self.settings, self.save_settings = settings, save_settings
         self.loading_active, self.ride_along = loading_active, ride_along
         self.counts_for_scope = counts_for_scope
-        self.list_column_rect = list_column_rect
+        #: The central widget: the one source of the tabs' and the scope line's room (P10).
+        self.work = work
         self.has_sources = has_sources
         self.processing_scope = processing_scope
         self.image_panel: QWidget | None = None
         self.transient_focus = False
         self.dock_targets: dict[QDockWidget, int] = {}
+        #: The Project dock once dragged; a dragged Context width is the owner's.
         self.user_sized_docks: set[QDockWidget] = set()
         self.fitting_docks = False
         self.dock_fit_window_size = QSize()
@@ -119,9 +125,17 @@ class ShellChrome:
         #: What the tabs show now: ``tab_state`` of the step applied last.
         self.tab_applied: tuple[int, int | None, tuple[str, ...]] | None = None
         self.panel_slides: dict[QDockWidget, PanelSlide] = {}
-        self.drawer_mode = False
         self.project_drawer_mode = False
         self.list_column_watch = WatchedGeometry(window, self.follow_list_column)
+        #: Where Context stands, and the one writer of it. Rows replaced, a tab
+        #: change and a resize end each decide the placement again (D9 V4).
+        self.context_placement = ContextPlacement(self, work, viewer_tabs=viewer_tabs, current_key=current_key)
+
+    @property
+    def placement(self) -> Placement:
+        """Where Context stands: its dock, stacked under a short list, or the drawer (read only)."""
+
+        return self.context_placement.placement
 
     def dock_width_specs(self) -> list[tuple[QDockWidget, tuple[int, float, int]]]:
         return [(self.project_dock, PROJECT_DOCK_WIDTH), (self.context_dock, CONTEXT_DOCK_WIDTH)]
@@ -140,7 +154,8 @@ class ShellChrome:
         for dock, (minimum, share, maximum) in self.dock_width_specs():
             # ``isHidden`` rather than ``isVisible``: an unshown window's docks
             # are not "visible" yet, but they still need a starting width.
-            if dock in self.user_sized_docks or dock.isHidden() or dock.isFloating():
+            if dock in self.user_sized_docks or dock.isHidden() or dock.isFloating() or (
+                    dock is self.context_dock and self.context_placement.context_width.user is not None):
                 continue
             target = clamped_share(minimum, share, maximum, self.window.width())
             self.dock_targets[dock] = target
@@ -157,13 +172,11 @@ class ShellChrome:
 
     def update_context_drawer_mode(self, *, project_was_drawer: bool | None = None,
                                    context_was_drawer: bool | None = None) -> None:
-        """Dock the context panel, or fold it into a drawer, to suit the width.
+        """At a resize: the Project drawer, then a change to or from the Context drawer (the owner decides).
 
-        Judged from the window alone (the page's width as if the panel were
-        docked), so switching cannot feed back. Only once the window is shown:
-        showing a dock before that can flash it as a tiny top-level window.
-        Prior modes seed the same hysteresis policy when a transient layout
-        is restored; reparenting and the responsive thresholds stay here.
+        Only once the window is shown: showing a dock before that can flash it
+        as a tiny top-level window. Prior modes seed the hysteresis when Focus
+        restores the layout.
         """
 
         if not self.window.isVisible():
@@ -174,29 +187,20 @@ class ShellChrome:
             # subtree, about 30 ms a panel each way.
             return
         self.update_project_drawer_mode(previous_mode=project_was_drawer)
-        if self.project_dock.isHidden() or self.project_dock.isFloating():
-            project = 0
-        elif self.project_dock in self.user_sized_docks:
-            project = self.project_dock.width()
-        else:
-            project = clamped_share(*PROJECT_DOCK_WIDTH, self.window.width())
-        context = clamped_share(*CONTEXT_DOCK_WIDTH, self.window.width())
-        drawer = self.project_drawer_mode or context_panel_as_drawer(
-            self.window.width(), project, context,
-            currently_drawer=self.drawer_mode if context_was_drawer is None else context_was_drawer,
-        )
-        # Focus retains Image in this same side column while its geometry fits.
-        if self.transient_focus and self.image_panel is not None:
-            drawer = False
-        if drawer and not self.drawer_mode:
-            self.enter_context_drawer()
-        elif not drawer and self.drawer_mode:
-            self.leave_context_drawer()
-        elif drawer:
-            self.place_context_drawer()
+        self.context_placement.reconcile_drawer(was_drawer=context_was_drawer)
 
-    def enter_context_drawer(self) -> None:
-        self.drawer_mode = True
+    def project_width_for_drawer_rule(self) -> int:
+        """The Project dock's width as the drawer rule counts it: 0 when hidden or floating."""
+
+        if self.project_dock.isHidden() or self.project_dock.isFloating():
+            return 0
+        if self.project_dock in self.user_sized_docks:
+            return self.project_dock.width()
+        return clamped_share(*PROJECT_DOCK_WIDTH, self.window.width())
+
+    def hold_context_in_drawer(self) -> None:
+        """The drawer's widget work as Context enters it (``ContextPlacement.enter_drawer``)."""
+
         slide = self.panel_slides.pop(self.context_dock, None)
         if slide is not None:
             try:
@@ -213,8 +217,9 @@ class ShellChrome:
             self.context_shell.context.hide()
             self.open_context_drawer(True)
 
-    def leave_context_drawer(self) -> None:
-        self.drawer_mode = False
+    def give_context_back_from_drawer(self, *, show_dock: bool) -> None:
+        """The drawer's widget work as Context leaves it; ``show_dock`` is False when it stacks."""
+
         self.drawer.close_drawer(animate=False)
         self.drawer.release()
         self.context_dock.setWidget(self.context_shell)
@@ -222,8 +227,15 @@ class ShellChrome:
         visible = self.settings.context_panel_visible and not self.transient_focus
         self.show_context_action_checked(visible)
         self.context_shell.context.setVisible(visible or self.image_panel is None)
-        self.context_dock.setVisible(visible or self.image_panel is not None)
+        if show_dock:
+            self.context_dock.setVisible(visible or self.image_panel is not None)
         self.fit_docks()
+
+    def size_context_dock(self, width: int) -> None:
+        """Give the docked Context ``width``, and remember it as the dock's target."""
+
+        self.window.resizeDocks([self.context_dock], [width], Qt.Orientation.Horizontal)
+        self.dock_targets[self.context_dock] = width
 
     def place_context_drawer(self) -> None:
         """Over the list column, when the shown page has one.
@@ -231,24 +243,24 @@ class ShellChrome:
         The drawer replaces the list in place, so the tabs, the title and the
         image stay in view (review decision D22). A page with no list column
         (the Session summary), or one too short to hold the panel, gets the
-        page's full height at the panel's usual share of the window.
+        page's full height at the one Context width, within the room.
         """
 
         central = self.window.centralWidget().geometry()
         room = max(0, self.window.width() - self.project_dock_room() - CONTEXT_DRAWER_MIN_PAGE_PX)
-        column = self.list_column_rect()
+        column = self.work.column_rect()
         if column is not None and column.height() >= CONTEXT_DRAWER_MIN_HEIGHT_PX:
             width = min(max(column.width(), CONTEXT_DRAWER_MIN_WIDTH_PX), room)
             self.drawer.place(QRect(column.right() + 1 - width, column.top(), width, column.height()))
             return
-        width = min(clamped_share(*CONTEXT_DOCK_WIDTH, self.window.width()), room)
+        width = min(self.context_placement.width(), room)
         self.drawer.place(QRect(self.window.width() - width, central.top(), width, central.height()))
 
     def follow_list_column(self) -> None:
         """The list column moved or changed size (a longer reason line above it, a
         collapse): an open drawer goes with it."""
 
-        if self.drawer_mode and self.drawer.is_open:
+        if self.placement is Placement.DRAWER and self.drawer.is_open:
             self.place_context_drawer()
 
     def project_dock_room(self) -> int:
@@ -334,30 +346,10 @@ class ShellChrome:
             return
         for dock, target in self.dock_targets.items():
             if dock.isVisible() and not dock.isFloating() and abs(dock.width() - target) > DOCK_DRAG_TOLERANCE_PX:
-                self.user_sized_docks.add(dock)
-
-    def workspace_width(self) -> int:
-        """Width of the central workspace, not of the whole window.
-
-        The docks are user-resizable, so a wide window with a wide project tree
-        and a wide metadata panel can leave the reviewing area as cramped as a
-        small window. Chrome that serves the workspace should follow the
-        workspace.
-        """
-
-        # Derived by subtracting the visible docks rather than reading the
-        # central widget directly: before the window is laid out the central
-        # widget's width is meaningless, and trusting it made an unshown window
-        # report itself as cramped.
-        width = self.window.width()
-        for dock in (self.project_dock, self.context_dock):
-            # A floating dock is visible but no longer takes space out of the
-            # centre, so subtracting it would under-report the workspace.
-            if dock is not None and dock.isVisible() and not dock.isFloating():
-                width -= dock.width()
-        # Clamp rather than falling back to the window width: the fallback
-        # inverted the answer exactly when the workspace was most cramped.
-        return max(width, WORKSPACE_MIN_PX)
+                if dock is self.context_dock:
+                    self.context_placement.context_width.user = dock.width()
+                else:
+                    self.user_sized_docks.add(dock)
 
     def refresh_branding(self) -> None:
         palette = current_palette()
@@ -376,7 +368,18 @@ class ShellChrome:
         """
 
         self.refresh_branding()
-        self.context_header.fit_to_width(self.workspace_width())
+        self.fit_left_column()
+
+    def fit_left_column(self) -> None:
+        """The scope line and the tabs fit the left column (5.8), not the column's visibility.
+
+        Only a shown window: the work area's width means nothing before the
+        window is laid out, and the first shown layout fits them (P10).
+        """
+
+        if not self.window.isVisible():
+            return
+        self.context_header.fit_to_width(self.work.left_column_width())
         self.fit_tabs()
 
     def toolbar_steps(self) -> list[tuple[frozenset[QAction], bool]]:
@@ -491,15 +494,36 @@ class ShellChrome:
         reachable, its full text is in the tooltip and its accessible name.
         """
 
-        self.tabs.tabBar().setExpanding(False)
         widths = self.measured_tab_widths()
         current = self.tabs.currentIndex()
         required = [self.tab_required_width(step, widths, current) for step in TAB_STEPS]
-        step = first_fitting_step(required, self.workspace_width() - TAB_BAR_CHROME_PX)
+        room = self.tab_room()
+        step = first_fitting_step(required, room)
         # The state holds the texts too: new counts at the same step must
         # still reach the tabs, although nothing new was measured.
         if self.tab_state(step) != self.tab_applied:
             self.apply_tab_texts(step)
+        # Every step stretches to the room (list column D1, L3; the owner
+        # chose every step on 27 November), so the last tab always meets the
+        # list column's line or the window's edge, flush as the first tab
+        # meets the left edge. One fit step: the bar's size hint is the room,
+        # never less than its natural width.
+        bar = self.tabs.tabBar()
+        if isinstance(bar, SlidingTabBar):
+            bar.set_fitted_width(room)
+        bar.setExpanding(True)
+
+    def tab_room(self) -> int:
+        """The tab bar's width: the whole left column, so the last tab ends
+        flush with the list column's line, as the first starts flush with the
+        left edge (27 Nov 2026). It keeps the list column's width whether or
+        not the column shows (Q3a). A tab with no list (Summary, or nothing to
+        list) keeps none: its tabs fit the whole work area."""
+
+        index = self.tabs.currentIndex()
+        if 0 <= index < len(TAB_LABELS) and not self.work.keeps_list_width(TAB_LABELS[index]):
+            return max(1, self.work.width())
+        return self.work.left_column_width()
 
     def measured_tab_widths(self) -> dict[int, list[int]]:
         """Each text variant's tab widths, from one width per text.
@@ -667,7 +691,7 @@ class ShellChrome:
     def reveal_context_panel(self) -> None:
         """Show the Context panel if it is hidden: docked, or as the drawer."""
 
-        if self.drawer_mode:
+        if self.placement is Placement.DRAWER:
             self.show_context_action_checked(True)
             self.open_context_drawer(True)
         elif not self.actions.context.isChecked():
@@ -684,13 +708,17 @@ class ShellChrome:
         if slide is not None and shiboken6.isValid(slide):
             slide.dismiss()
         self.drawer.finish_transition()
+        if self.placement is Placement.STACKED:
+            # Image settings never share the list column: Context leaves it at once.
+            self.image_panel = panel
+            self.context_placement.reconcile(at_once=True)
         previous = self.context_shell.set_image_settings(panel)
         self.image_panel = panel
         if self.transient_focus:
             self.update_context_drawer_mode()
         context_visible = self.actions.context.isChecked()
         self.context_shell.context.setVisible(context_visible or panel is None)
-        if self.drawer_mode:
+        if self.placement is Placement.DRAWER:
             self.open_context_drawer(context_visible or panel is not None, animate=False)
         else:
             self.set_side_panel_visible(self.context_dock, context_visible or panel is not None, animate=False)
@@ -702,14 +730,24 @@ class ShellChrome:
         if not context_shown:
             self.hand_focus_to_page(self.context_shell.context)
         self.context_shell.context.setVisible(context_shown)
-        if self.drawer_mode:
+        if self.placement is Placement.DRAWER:
             # A visible Image panel shares this drawer; Context can close independently.
             self.open_context_drawer(visible or self.image_panel is not None)
             return
-        self.set_side_panel_visible(self.context_dock, visible or self.image_panel is not None)
         if not self.transient_focus:
             self.settings.context_panel_visible = visible
             self.save_settings(self.settings)
+        if self.placement is Placement.STACKED:
+            # Hidden while stacked: back to its (hidden) dock, at once.
+            self.context_placement.reconcile(at_once=True)
+        elif visible and self.context_placement.would_stack():
+            # Shown on a short list: straight under it, never via the dock.
+            self.context_placement.reconcile()
+        else:
+            self.set_side_panel_visible(self.context_dock, visible or self.image_panel is not None)
+            if visible:
+                # The rows may make the list short on the next turn.
+                self.context_placement.request_reconcile()
 
     def hand_focus_to_page(self, leaving: QWidget) -> None:
         """Before ``leaving`` hides, move any focus it holds to the current page.

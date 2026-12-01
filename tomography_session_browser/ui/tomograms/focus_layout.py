@@ -1,13 +1,28 @@
 """Move the existing title/selector between two slots, without another model."""
+from typing import Protocol
+
 from PySide6.QtWidgets import QSizePolicy
+from tomography_session_browser.presentation.formatting import sentences
 from tomography_session_browser.ui.motion.section_reveal import settle_layouts
+from tomography_session_browser.ui.shortcut_text import with_key
+from tomography_session_browser.ui.tomograms.commands import KEYS, focus_tooltip
 
 FOCUS_WIDE = 960
+
+
+class WorkAreaGeometry(Protocol):
+    """What Focus needs of the work area the shell puts the tab in (P10)."""
+
+    def width(self) -> int: ...
+
+    def refresh(self) -> None: ...
 
 
 class FocusLayout:
     def __init__(self, tab):
         self.tab = tab
+        #: Handed by the shell; None for a tab made without a work area.
+        self.work_area: WorkAreaGeometry | None = None
 
     def commit(self, enabled: bool) -> None:
         tab = self.tab
@@ -15,7 +30,8 @@ class FocusLayout:
         self.refresh()
         tab.focus_requested.emit(enabled)
         settle_layouts(tab, tab.window())
-        tab.splitter.refresh()
+        if self.work_area is not None:
+            self.work_area.refresh()  # Lay the work area out now, as the commit needs.
         tab.refresh_adaptive()
         tab.canvas_layout.activate()
         frame = tab.stage_frame.layout()
@@ -30,7 +46,10 @@ class FocusLayout:
     def refresh(self) -> None:
         tab = self.tab
         focus = tab.focus_button.isChecked()
-        compact = tab.width() < (FOCUS_WIDE if focus else 760)
+        # Measured on the whole work area, which keeps its width when the
+        # list column shows or hides, so the rule cannot flicker (D1).
+        width = tab.width() if self.work_area is None else self.work_area.width()
+        compact = width < (FOCUS_WIDE if focus else 760)
         destination = tab.version_row if focus else tab.title_row
         for index, widget in enumerate((tab.review_list.compact, tab.title)):
             other = tab.title_row if focus else tab.version_row
@@ -45,9 +64,8 @@ class FocusLayout:
         tab.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         tab.versions.setVisible(compact)
         tab.versions.segments.setVisible(not compact)
-        tip = "Leave Focus (Ctrl+M or Esc)" if focus else "Focus the tomogram work area (Ctrl+M)"
-        if focus and compact:
-            tip += ". No room for the list: use the tomogram selector."
+        tip = (with_key(sentences("Leave Focus", "No room for the list: use the tomogram selector" if compact else ""),
+                        KEYS["tomograms.focus"], "Esc") if focus else focus_tooltip())
         tab.focus_button.setToolTip(tip)
         tab.focus_button.setAccessibleDescription(tip)
         for pane in tab.stage.panes.values():

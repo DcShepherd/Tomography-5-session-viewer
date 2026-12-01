@@ -30,8 +30,8 @@ DEFAULT_HISTORY_LIMIT = 50
 
 #: The Back and Forward tooltips when there is nowhere to go.
 IDLE_TEXT = {
-    "Back": "Return to the previous navigation step.",
-    "Forward": "Move forward again after going back.",
+    "Back": "Return to the previous navigation step",
+    "Forward": "Move forward again after going back",
 }
 
 
@@ -73,12 +73,9 @@ class HistoryLocation:
     list_population: frozenset[str] = frozenset()
     list_population_scope: str = ""
 
-    def same_place_as(self, other: "HistoryLocation | None") -> bool:
-        """Whether two entries denote the same destination.
-
-        Filter text, frame and list anchor are excluded: arriving at the same
-        row with a different filter or scroll is not a new place to go back to.
-        """
+    def same_page_as(self, other: "HistoryLocation | None") -> bool:
+        """Whether two entries show the same object on the same tab and scope,
+        whichever marker is selected there."""
 
         if other is None:
             return False
@@ -86,8 +83,17 @@ class HistoryLocation:
             self.scope_key == other.scope_key
             and self.tab == other.tab
             and self.object_key == other.object_key
-            and self.marker_id == other.marker_id
         )
+
+    def same_place_as(self, other: "HistoryLocation | None") -> bool:
+        """Whether two entries denote the same destination.
+
+        Filter text, frame and list anchor are excluded: arriving at the same
+        row with a different filter or scroll is not a new place to go back to.
+        A different marker is a different place.
+        """
+
+        return self.same_page_as(other) and other is not None and self.marker_id == other.marker_id
 
 
 @dataclass(slots=True)
@@ -143,6 +149,28 @@ class NavigationHistory:
         """
 
         self.revision += 1
+        return self._record(location)
+
+    def record_jump(self, departure: HistoryLocation | None, arrival: HistoryLocation | None) -> bool:
+        """Record one explicit jump, from ``departure`` to ``arrival``, as one change.
+
+        A departure on the current entry's page that differs from it only by
+        marker replaces that entry and the cursor stays: picking markers on one
+        page before leaving it is one step back, with the marker selected on
+        leaving. Otherwise the departure is appended. Returns whether the
+        arrival made a new entry.
+        """
+
+        self.revision += 1
+        current = self.current()
+        if departure is not None:
+            if departure.same_page_as(current) and not departure.same_place_as(current):
+                self._entries[self._index] = departure
+            else:
+                self._record(departure)
+        return self._record(arrival) if arrival is not None else False
+
+    def _record(self, location: HistoryLocation) -> bool:
         if location.same_place_as(self.current()):
             # Still refresh the stored entry so frame/filter stay accurate.
             self._entries[self._index] = location

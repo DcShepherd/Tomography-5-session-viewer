@@ -45,7 +45,7 @@ class MetadataCallout(QFrame):
         layout.addLayout(column, stretch=1)
 
     def add_action(self, button: QWidget) -> None:
-        """A link under the detail that acts on this warning, e.g. "Confirm by name…"."""
+        """A link under the detail that acts on this warning, e.g. "Confirm by name"."""
         self._column.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
 
 

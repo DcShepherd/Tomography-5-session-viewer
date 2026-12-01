@@ -9,8 +9,8 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QAction
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QAction, QMouseEvent
 from PySide6.QtWidgets import QAbstractButton, QApplication, QMenu, QWidget, QWidgetAction
 
 from tomography_session_browser.presentation.help_content import InteractionKind, LocalBinding
@@ -48,7 +48,27 @@ class RowMenu(QMenu):
         super().__init__(parent)
         self.row_actions: dict[QAction, MenuRow] = {}
         self.action_keys: dict[QAction, Hashable] = {}
+        #: The button that opened the menu (``popup_from``). A click on it while
+        #: the menu is open closes the menu and does not open it again.
+        self.opened_from: QWidget | None = None
         self.setToolTipsVisible(True)
+
+    def popup_from(self, anchor: QWidget, position: QPoint) -> None:
+        """Open at ``position`` (global), remembering ``anchor`` as the button that toggles the menu."""
+
+        self.opened_from = anchor
+        self.popup(position)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt signature
+        # Qt closes a popup on a press outside it and then replays the press to
+        # the widget below. On the button that opened the menu, that replay
+        # would click the button and open the menu again, so it is dropped there.
+        anchor = self.opened_from
+        on_anchor = False
+        if anchor is not None and anchor.isVisible() and not self.rect().contains(event.position().toPoint()):
+            on_anchor = anchor.rect().contains(anchor.mapFromGlobal(event.globalPosition().toPoint()))
+        self.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay, on_anchor)
+        super().mousePressEvent(event)
 
     # Building -----------------------------------------------------------
     def reset(self) -> FocusAnchor | None:

@@ -24,6 +24,8 @@ from tomography_session_browser.ui.widgets.inline_notice import InlineNotice
 from tomography_session_browser.ui.widgets.link_button import link_button
 from tomography_session_browser.ui.widgets.literal_text import literal_mnemonic, literal_tooltip
 from tomography_session_browser.ui.dashboard.layout import FlowLayout
+from tomography_session_browser.ui.icons import icon_size, set_themed_icon
+from tomography_session_browser.presentation.design_tokens import CONTROL_HEIGHT, ICON_STANDARD
 
 NOTE_LIMIT = 4000
 
@@ -105,8 +107,11 @@ class TagsPanel(QFrame):
         self.complete = Switch(self, name="Counting complete")
         self.complete.setToolTip("Record that you finished counting this tomogram")
         self.more = QToolButton(self)
-        self.more.setText("…")
+        set_themed_icon(self.more, "menu")
+        self.more.setIconSize(icon_size(ICON_STANDARD))
         self.more.setAutoRaise(True)
+        self.more.setFixedSize(CONTROL_HEIGHT, CONTROL_HEIGHT)  # a 28 px target (polish batch 6)
+        self.more.setToolTip("Tag project actions")
         self.more.setAccessibleName("Tag project actions")
         self.more.clicked.connect(owner.show_menu)
         header.addWidget(self.heading)
@@ -139,8 +144,8 @@ class TagsPanel(QFrame):
         setup.setContentsMargins(0, 0, 0, 0)
         setup.setSpacing(SPACE_S)
         buttons = FlowLayout(spacing=SPACE_S)
-        self.create_project = QPushButton("Create project…", self.setup)
-        self.open_project = QPushButton("Open project…", self.setup)
+        self.create_project = QPushButton("Create project", self.setup)
+        self.open_project = QPushButton("Open project", self.setup)
         self.create_project.clicked.connect(lambda: owner.project_dialog(create=True))
         self.open_project.clicked.connect(lambda: owner.project_dialog())
         buttons.addWidget(self.create_project)
@@ -173,7 +178,7 @@ class TagsPanel(QFrame):
         self.note = QPlainTextEdit(self)
         self.note.setAccessibleName("Tomogram note")
         self.note.setMaximumHeight(100)
-        self.note.setPlaceholderText("Note for this tomogram…")
+        self.note.setPlaceholderText("Note for this tomogram")
         self.note.installEventFilter(self)
         self.note.textChanged.connect(self.note_edited)
         self.note.hide()
@@ -192,7 +197,7 @@ class TagsPanel(QFrame):
         retry = QPushButton("Retry all", self.failure_notice)
         retry.setToolTip("Retry saving all tag projects and failed folder bindings")
         retry.clicked.connect(self.retry_requested)
-        self.save_as = QPushButton("Save As…", self.failure_notice)
+        self.save_as = QPushButton("Save as", self.failure_notice)
         self.save_as.clicked.connect(self.request_save_as)
         self.failure_notice.actions.addWidget(retry)
         self.failure_notice.actions.addWidget(self.save_as)
@@ -244,7 +249,6 @@ class TagsPanel(QFrame):
         self.complete.setEnabled(editable)
         with QSignalBlocker(self.complete):
             self.complete.setChecked(row.counting_complete if row else False)
-        self.heading.setText(f"TAGS · {len(row.tags) if row else 0}")
         content = (target, project.catalogue if project else (), row.tags if row else (), row.links if row else (),
                    row.acceptances if row else (), editable)
         if content != self.rows_content:

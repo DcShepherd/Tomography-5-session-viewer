@@ -18,6 +18,8 @@ from tomography_session_browser.diagnostics.profiling import record_aggregate_ph
 LOGGER = logging.getLogger(__name__)
 
 MRC_HEADER_BYTES = 1024
+#: Files that the image viewer reads as MRC frames. Which files a folder offers is each intake's own rule.
+MRC_STACK_SUFFIXES = (".mrc", ".st", ".mrcs")
 DEFAULT_MAX_PREVIEW_DIMENSION = 2048
 NORMALISATION = "area_downsample_percentile_0.5_99.5_fill_aware"
 
@@ -32,6 +34,10 @@ _COLLAPSED_WINDOW_FRACTION = 0.1
 # Even 64 * 65535 is below float32's exact-integer limit (2**24), so every
 # intermediate sum is exact. This also bounds the number of strided passes.
 _INTEGER_PREVIEW_MAX_SHRINK = 8
+
+
+def is_mrc_stack_path(path: Path) -> bool:
+    return path.suffix.casefold() in MRC_STACK_SUFFIXES
 
 
 @dataclass(frozen=True, slots=True)

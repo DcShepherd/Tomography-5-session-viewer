@@ -12,6 +12,7 @@ from typing import Any
 
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from tomography_session_browser.presentation.viewer_items import heading_kind_for_item, item_kind_name
 from tomography_session_browser.ui.widgets.metadata_panel import MetadataPanel
 from tomography_session_browser.ui.motion.content_change import ContentTransition
 from tomography_session_browser.ui.context.processing_sources import ProcessingSources
@@ -74,7 +75,7 @@ class ContextPanel:
         self.sources.hide()
         self.tomogram.hide()
         # One status language (harmonisation C1): the Status row is the
-        # header's pill, and a warning takes its dashboard tone, classified by
+        # status pill in the list row badge's tone, and a warning takes its dashboard tone, classified by
         # the shared ``services/warning_classification.py`` rules.
         self.metadata.set_status_tone(status_tone)
         self.metadata.set_warning_tone(warning_tone)
@@ -103,16 +104,29 @@ class ContextPanel:
 
         ``scope`` says the description is a scope's summary (a session, sample or
         group), which the Session tab's own page titles.
+
+        The fade says that the panel went to another item. A new description of the
+        item it shows (the next frame of a tilt series) is written without one, and
+        a fade that runs reveals it.
         """
 
-        self.transition.replace(lambda: self._show_item(title, text, item=item, scope=scope))
+        if self.describes(item):
+            self._show_item(title, text, item=item, scope=scope)
+        else:
+            self.transition.replace(lambda: self._show_item(title, text, item=item, scope=scope))
 
     def _show_item(self, title: str, text: str, *, item: Any, scope: bool) -> None:
+        self._item = item  # Before the text: a section line's widget asks which item it is for.
         self.metadata.set_title(title)
         self.metadata.set_text(text)
-        self._item = item
         self._item_shown = (self.metadata.text(), self.metadata.toPlainText())
         self._scope_shown = self._item_shown if scope else None
+
+    @property
+    def described_item(self) -> Any:
+        """The item that the panel describes now, or last described."""
+
+        return self._item
 
     def describes(self, item: Any) -> bool:
         """Whether the panel is still showing the description of ``item``."""
@@ -152,9 +166,13 @@ class ContextPanel:
         When the panel describes the item the tab's page already titles
         (``page_item``), the heading says what kind of item it is ("TILT
         SERIES") and the panel's own copy of the name hides. Otherwise the
-        heading is "CONTEXT" over the name. Display only: the title's text,
-        and ``metadata.text()``, are unchanged. The rule is the item's
-        identity, not a comparison of two strings that happen to match.
+        heading names the kind of the one item the panel describes ("BATCH
+        POSITION", J16) over the name, which stays shown: the page does not
+        title that item (the Atlas with a position chosen, or after a jump).
+        "CONTEXT" stays for a scope (a summary or a project group) and for a
+        value with no kind. Display only: the title's text, and
+        ``metadata.text()``, are unchanged. The rule is the item's identity,
+        not a comparison of two strings that happen to match.
         """
 
         title = self.metadata.text()
@@ -162,7 +180,12 @@ class ContextPanel:
         # A summary: the Session tab titles the scope it describes, so the
         # heading stays "CONTEXT" and its own title line steps aside.
         titled_by_summary = tab_label == TabKey.SESSION and self.shows_scope()
-        kind = CONTEXT_HEADING_KINDS[tab_label] if echoes else ""
+        if echoes:
+            kind = heading_kind_for_item(page_item) or CONTEXT_HEADING_KINDS[tab_label]
+        elif title and not self.shows_scope() and self.describes(self._item):
+            kind = item_kind_name(self._item)
+        else:
+            kind = ""
         self.heading.setText(kind.upper() if kind else CONTEXT_HEADING)
         self.heading.setAccessibleName(f"{kind}: {title}" if kind else "Context")
         self.metadata.set_title_shown(not (echoes or titled_by_summary))

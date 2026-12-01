@@ -53,7 +53,7 @@ from tomography_session_browser.services.session_intake import (
 from tomography_session_browser.services.settings_service import recent_session_paths
 from tomography_session_browser.ui.folder_picker import select_session_folder
 from tomography_session_browser.ui.icons import themed_icon
-from tomography_session_browser.presentation.design_tokens import SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SPACE_XXL
+from tomography_session_browser.presentation.design_tokens import SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS
 from tomography_session_browser.ui.theme import current_palette
 from tomography_session_browser.ui.widgets.elided_label import ElidedLabel
 from tomography_session_browser.ui.widgets.recent_session_row import (
@@ -176,7 +176,7 @@ class QueuedFolderRow(QFrame):
 
         self.folder = folder
         # A folder the load will ask about takes the warning tone, not the refusal red (owner D14 a).
-        tone = "bad" if folder.problem else "warn" if folder.asks else ""
+        tone = "bad" if folder.problem else "warn" if folder.will_ask else ""
         self.setProperty("tone", tone)
         self.badge.setText(folder.badge or "–")
         self.badge.setProperty("empty", not folder.badge)
@@ -189,9 +189,10 @@ class QueuedFolderRow(QFrame):
             self.detail = ElidedLabel(folder.reason, parent=self)
             self.detail.setObjectName("queuedFolderReason")
         elif folder.type_note:
-            # "The app cannot find the type of 3 files." or "Read as: tomograms · your selection".
+            # "The app cannot find the type of 3 files.", "The project has two denoised folders."
+            # or a kept selection ("Read as: tomograms · your selection").
             self.detail = ElidedLabel(folder.type_note, parent=self)
-            self.detail.setObjectName("queuedFolderNote" if folder.asks else "queuedFolderPath")
+            self.detail.setObjectName("queuedFolderNote" if folder.will_ask else "queuedFolderPath")
             self.detail.setToolTip(folder.path)
         else:
             self.detail = ElidedLabel(folder.path, mode=Qt.TextElideMode.ElideMiddle, parent=self)
@@ -216,7 +217,7 @@ class QueuedFolderRow(QFrame):
         else:
             glyph, glyph_tone, status = (
                 ("help-circle", "warn", "Select at load")
-                if folder.asks
+                if folder.will_ask
                 else ("check-circle", "good", "Ready")
                 if folder.ready
                 else ("x-circle", "bad", "Won’t load")
@@ -294,7 +295,7 @@ class LoadSessionsDialog(QDialog):
         body = QWidget(self)
         body.setObjectName("loadSessionsBody")
         layout = QVBoxLayout(body)
-        layout.setContentsMargins(SPACE_XXL, SPACE_XL, SPACE_XXL, SPACE_XL)
+        layout.setContentsMargins(SPACE_XL, SPACE_XL, SPACE_XL, SPACE_XL)  # one dialog padding (polish batch 7)
         layout.setSpacing(0)
         outer.addWidget(body, 1)
 
@@ -335,7 +336,7 @@ class LoadSessionsDialog(QDialog):
         well_text.addWidget(self.drop_title)
         browse_row = QHBoxLayout()
         browse_row.setSpacing(SPACE_M)
-        self.browse_button = QPushButton("Browse folders…", self.drop_well)
+        self.browse_button = QPushButton("Browse folders", self.drop_well)
         self.browse_button.setIcon(themed_icon("folder-open"))
         self.browse_button.clicked.connect(self._browse)
         browse_row.addWidget(self.browse_button)
@@ -405,7 +406,7 @@ class LoadSessionsDialog(QDialog):
         footer = QFrame(self)
         footer.setObjectName("loadSessionsFooter")
         footer_layout = QHBoxLayout(footer)
-        footer_layout.setContentsMargins(SPACE_XXL, SPACE_L, SPACE_XL, SPACE_L)
+        footer_layout.setContentsMargins(SPACE_XL, SPACE_L, SPACE_XL, SPACE_L)
         footer_layout.setSpacing(SPACE_S)
         # The note, and under it the retry line (board Q2, Q3), shown only while a
         # queued folder can change on disk. The icon stays with the first line.
@@ -427,12 +428,8 @@ class LoadSessionsDialog(QDialog):
         self.retry_note.setHidden(True)
         second.addWidget(self.retry_note)
         notes.addLayout(second)
-        footer_layout.addLayout(notes)
-        footer_layout.addStretch(1)
-        self.cancel_button = QPushButton("Cancel", footer)
-        self.cancel_button.clicked.connect(self.reject)
-        # At the bottom, so a taller footer (the retry line) moves neither button.
-        footer_layout.addWidget(self.cancel_button, 0, Qt.AlignmentFlag.AlignBottom)
+        # The message sheet's order (polish batch 7, Q-DL-9): at the left, Load first, then Cancel;
+        # the note after them. At the bottom, so a taller footer (the retry line) moves neither button.
         self.load_button = QPushButton(load_button_text(0), footer)
         self.load_button.setObjectName("primaryButton")
         self._load_arrow = themed_icon("arrow-right", color=current_palette().primary_text)
@@ -441,6 +438,11 @@ class LoadSessionsDialog(QDialog):
         self.load_button.setAutoDefault(True)
         self.load_button.clicked.connect(self.accept)
         footer_layout.addWidget(self.load_button, 0, Qt.AlignmentFlag.AlignBottom)
+        self.cancel_button = QPushButton("Cancel", footer)
+        self.cancel_button.clicked.connect(self.reject)
+        footer_layout.addWidget(self.cancel_button, 0, Qt.AlignmentFlag.AlignBottom)
+        footer_layout.addStretch(1)
+        footer_layout.addLayout(notes)
         outer.addWidget(footer)
 
         # Focus moves on after a choice, a removal or a chip that goes while its
@@ -450,9 +452,13 @@ class LoadSessionsDialog(QDialog):
         self._publish(())
         if self.recent_row is not None:
             self._hold_the_queue_area()
+        # First focus on the first action that can act (polish batch 7, H9): Load once a folder
+        # is ready, else Browse, which queues one.
+        (self.load_button if self.load_button.isEnabled() else self.browse_button).setFocus(
+            Qt.FocusReason.OtherFocusReason)
 
     def _order_the_keyboard(self) -> None:
-        """Tab goes Browse, the chips, Clear list, the rows' controls, Cancel, Load (D13).
+        """Tab goes Browse, the chips, Clear list, the rows' controls, Load, Cancel (D13; polish batch 7).
 
         Qt skips hidden and disabled controls itself, so fitting changes no order.
         Set again whenever the rows change.
@@ -460,7 +466,7 @@ class LoadSessionsDialog(QDialog):
 
         chips = self.recent_row.chips if self.recent_row is not None else ()
         controls = [control for row in self.rows for control in row.controls]
-        chain = (self.browse_button, *chips, self.clear_button, *controls, self.cancel_button, self.load_button)
+        chain = (self.browse_button, *chips, self.clear_button, *controls, self.load_button, self.cancel_button)
         for first, second in zip(chain, chain[1:]):
             QWidget.setTabOrder(first, second)
 
@@ -631,7 +637,7 @@ class LoadSessionsDialog(QDialog):
         intake = self.intake
         queued, ready, problems = len(intake.folders), len(intake.ready), len(intake.problems)
         # A folder that will ask counts in "Load N sessions", not in "N ready" (owner D14 a).
-        to_select = sum(1 for folder in intake.ready if folder.asks)
+        to_select = sum(1 for folder in intake.ready if folder.will_ask)
         self.queue.setVisible(bool(queued))
         # With nothing queued the drop well takes the room the list would, unless
         # it holds chips, which must stay where they are.

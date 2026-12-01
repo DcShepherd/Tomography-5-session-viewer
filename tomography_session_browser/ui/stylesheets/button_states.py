@@ -24,15 +24,13 @@ _CANVAS_BUTTONS = (
     "QToolButton#tomogramCornerCell",
 )
 
-
 def _pressed(selectors: tuple[str, ...], prefix: str = "") -> str:
     states = ",\n".join(selector + ":pressed" + state for selector in selectors for state in (":hover", ":checked", ""))
     return (states + " {{\n    background: {" + prefix + "accent_soft};\n"
             "    border-color: {" + prefix + "accent};\n    color: {" + prefix + "text_strong};\n}}\n")
 
-
 TEMPLATE = """
-QWidget#routeFilterChip {{ background: {accent_soft}; border-radius: {radius_control}px; }}
+QWidget#routeFilterChip {{ background: {accent_soft}; border-radius: {radius_badge}px; }}
 QToolButton#sectionHeader {{
     background: transparent;
     border: 1px solid transparent;
@@ -43,7 +41,6 @@ QToolButton#sectionHeader {{
     text-align: left;
 }}
 QToolButton#sectionHeader:hover {{ color: {text}; }}
-QToolButton#sectionHeader:focus {{ border-color: {accent}; }}
 QWidget#viewerOverlayPanel QToolButton#sectionHeader {{
     background: {canvas_surface};
     border: 1px solid {canvas_surface};
@@ -55,8 +52,6 @@ QWidget#viewerOverlayPanel QToolButton#sectionHeader:checked {{
     border-color: {canvas_border};
     color: {canvas_text_strong};
 }}
-QWidget#viewerOverlayPanel QToolButton#sectionHeader:focus,
-QWidget#viewerOverlayPanel QToolButton#sectionHeader:checked:focus {{ border-color: {canvas_accent}; }}
 """ + _pressed(_BUTTONS) + _pressed(_CANVAS_BUTTONS, "canvas_") + """
 QCheckBox:pressed, QRadioButton:pressed {{ background: {accent_soft}; }}
 QToolButton#inlineLink:disabled, QToolButton#tableLink:disabled,

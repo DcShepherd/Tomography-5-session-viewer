@@ -2,6 +2,8 @@
 from __future__ import annotations
 from dataclasses import dataclass
 
+from tomography_session_browser.services.navigation.models import SelectionNeed
+
 
 @dataclass(frozen=True, slots=True)
 class ViewerNavigationAction:
@@ -9,7 +11,12 @@ class ViewerNavigationAction:
     label: str
     enabled: bool = True
     tooltip: str = ""
-    selection_required: bool = False
+    #: What the jump waits for the user to select (``SelectionNeed``), if anything.
+    selection_needed: SelectionNeed | None = None
+
+    @property
+    def selection_required(self) -> bool:
+        return self.selection_needed is not None
 
 
 @dataclass(frozen=True, slots=True)

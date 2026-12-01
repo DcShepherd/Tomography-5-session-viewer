@@ -117,7 +117,8 @@ class ReviewPersistence:
         if state.row_key and state.volume_id and volume is not None:
             sizes = self.tab.pixel_sizes
             state = sizes.with_value(state, sizes.values.value_for(volume))
-            self.write("view", state.volume_id, state, opened=state.row_key in self.tab.review_list.opened)
+            self.write("view", state.volume_id, state, opened=state.row_key in self.tab.review_list.opened,
+                       launch=self.tab.review_state.launch_id)
 
     def save_opened(self, key: str, opened: bool) -> None:
         self.local_opened[key] = opened
@@ -208,7 +209,8 @@ class ReviewPersistence:
         visible = self.offered_state is not None or bool(self.history_error)
         self.tab.status.resume.setText(self.resume_label)
         self.tab.status.resume.setEnabled(not self.resume_reason)
-        detail = self.resume_reason or "Restore the latest saved view for a source in this scope."
+        detail = self.resume_reason or ("Restore the latest saved view for a source in this scope"
+                                      + ("." if self.resume_ordering_notice else ""))
         if self.resume_ordering_notice:
             detail += "\n" + self.resume_ordering_notice
         self.tab.status.resume.setToolTip(detail)

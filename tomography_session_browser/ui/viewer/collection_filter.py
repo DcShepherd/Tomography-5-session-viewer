@@ -124,7 +124,7 @@ class CollectionFilter:
         if not self.checks:
             return
         hint = self.menu.sizeHint()
-        self.menu.popup(anchor.mapToGlobal(QPoint(0, -hint.height())))
+        self.menu.popup_from(anchor, anchor.mapToGlobal(QPoint(0, -hint.height())))
         rows = [action for action in self.menu.choosable() if action in self.menu.row_actions]
         if rows:
             self.menu.focus_entry(rows[0])

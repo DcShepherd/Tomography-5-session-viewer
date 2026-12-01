@@ -4,29 +4,53 @@ from tomography_session_browser.presentation.help_content import LocalBinding, I
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QHeaderView, QMenu, QSplitter, QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QHeaderView, QLayout, QMenu, QToolButton, QTreeWidgetItem, QVBoxLayout, QWidget
+from tomography_session_browser.ui.widgets.focus_ring import OWN_RING_PROPERTY
+from tomography_session_browser.ui.viewer.group_rows import list_rows_height
+
 from tomography_session_browser.services.preview_sources import PreviewSources
 from tomography_session_browser.domain.markers import ImageMarker
 from tomography_session_browser.presentation.design_tokens import SPACE_S
-from tomography_session_browser.presentation.viewer_items import singular_title_for_items as _singular_title_for_items, panel_title_for_items as _panel_title_for_items, summary_for_item as _summary_for_item, status_label_for_item as _status_label_for_item
+from tomography_session_browser.presentation.status_meanings import row_status_meaning
+from tomography_session_browser.presentation.viewer_items import singular_title_for_items as _singular_title_for_items, panel_title_for_items as _panel_title_for_items, summary_for_item as _summary_for_item, note_for_item, status_label_for_item as _status_label_for_item
 from tomography_session_browser.presentation.empty_states import KIND_LOAD_FAILED, EmptyState, viewer_empty_state
 from tomography_session_browser.ui.widgets.empty_state_panel import EmptyStatePanel
 from tomography_session_browser.ui.motion import ItemHoverAnimator
 from tomography_session_browser.ui.motion.selection import SelectionGlide
 from tomography_session_browser.ui.theme import TIER_SUPPORTING, apply_tier
 from tomography_session_browser.services.item_status import ItemListStatus, display_status_label, split_filter_query
+from tomography_session_browser.ui.viewer.list_chrome import (ListBand, ListBandRow, ListHeading, ListPanel, inset_list_column,
+                                                               mount_in_slot)
 from tomography_session_browser.ui.viewer.list_filter_bar import ListFilterBar
 from tomography_session_browser.ui.viewer.row_index import RowIndex
 from tomography_session_browser.ui.file_actions import add_path_actions
 from tomography_session_browser.ui.widgets.smooth_tree import SmoothScrollTree
-from tomography_session_browser.ui.viewer.constants import LIST_PRIMARY_ROLE, LIST_STATUS_ROLE, LIST_SUMMARY_ROLE, LIST_TAGS_ROLE, LIST_TOOLTIP_ROLE, PLAIN_PROVENANCE, VIEWER_CANVAS_MIN_WIDTH_PX, VIEWER_LIST_FLOOR_PX, VIEWER_LIST_MIN_WIDTH_PX, VIEWER_OBJECT_ROLE, VIEWER_KEY_ROLE
-from tomography_session_browser.ui.viewer.list_rows import ViewerListDelegate, list_status_mark, warning_count_text, warning_tooltip
+from tomography_session_browser.ui.viewer.constants import LIST_NOTE_ROLE, LIST_PRIMARY_ROLE, LIST_STATUS_MEANING_ROLE, LIST_STATUS_ROLE, LIST_SUMMARY_ROLE, LIST_TAGS_ROLE, LIST_TOOLTIP_ROLE, PLAIN_PROVENANCE, VIEWER_CANVAS_MIN_WIDTH_PX, VIEWER_LIST_FLOOR_PX, VIEWER_OBJECT_ROLE, VIEWER_KEY_ROLE
+from tomography_session_browser.ui.viewer.list_rows import brief_status, ViewerListDelegate, list_status_mark, status_tone, warning_count_text, warning_tooltip
+from tomography_session_browser.ui.viewer.frame_ruler import set_tone
 from typing import TYPE_CHECKING
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
+from tomography_session_browser.ui.icons import icon_size
 if TYPE_CHECKING:
     from tomography_session_browser.ui.viewer.mrc_loading import PreviewLoader
     from tomography_session_browser.ui.viewer.tab_selection import TabSelection
     from tomography_session_browser.ui.viewer.viewer_tab import ViewerTab
+
+
+def list_presence(*, source_rows: int, filtered: bool, collapse_chosen: bool) -> tuple[bool, bool]:
+    """Whether a viewer list is collapsed to its selector, and whether its column is wanted.
+
+    ``source_rows`` counts the object rows the scope gave the list, not the
+    rows its filter matches: zero matches never hide the controls that clear a
+    filter. An active ``filtered`` (text, a segment or a summary restriction)
+    also keeps an empty scope's controls in reach, and overrides a collapse.
+    Returns ``(collapsed, wanted)``.
+    """
+
+    collapsed = collapse_chosen and source_rows == 1 and not filtered
+    wanted = (source_rows > 0 or filtered) and not collapsed
+    return collapsed, wanted
 
 
 class ViewerListPane:
@@ -40,7 +64,7 @@ class ViewerListPane:
         self.view = view
         self.loader = loader
         self.selection = selection
-        self.item_status_for: Callable[[Any], ItemListStatus] | None = None
+        self.item_status_for: Callable[[Any], ItemListStatus | None] | None = None
         # Supplied by the main window so an empty list can name its scope and
         # tell "nothing loaded" apart from "this scope has none of these".
         self.has_sessions = False
@@ -48,7 +72,7 @@ class ViewerListPane:
         self.entity_label = ""
         self.empty_state_override: EmptyState | None = None
 
-    def set_item_status_for(self, item_status_for: Callable[[Any], ItemListStatus] | None) -> None:
+    def set_item_status_for(self, item_status_for: Callable[[Any], ItemListStatus | None] | None) -> None:
         """How each row's status is read (none: rows carry no status)."""
 
         self.item_status_for = item_status_for
@@ -58,58 +82,51 @@ class ViewerListPane:
 
         self.empty_state_override = state
 
-    def create_splitter(self, viewer_panel: QWidget, show_list: bool) -> QSplitter:
-        splitter = QSplitter(Qt.Orientation.Horizontal, self.view)
-        splitter.setObjectName("viewerSplitter")
-        splitter.setChildrenCollapsible(True)
-        splitter.addWidget(viewer_panel)
-        self.list_splitter = splitter if show_list else None
-        if show_list:
-            list_panel = QWidget(splitter)
-            list_panel.setObjectName("viewerListPanel")
-            self.list_panel = list_panel
-            list_layout = QVBoxLayout(list_panel)
-            list_layout.setContentsMargins(SPACE_S, 0, SPACE_S, 0)
-            list_layout.setSpacing(0)
-            list_top = QWidget(list_panel)
-            list_top_layout = QHBoxLayout(list_top)
-            list_top_layout.setContentsMargins(0, 10, 0, SPACE_S)
-            list_top_layout.addWidget(self.view.list_header)
-            list_top_layout.addStretch(1)
-            list_top_layout.addWidget(self.list_toggle)
-            list_layout.addWidget(list_top)
-            filter_wrap = QWidget(list_panel)
-            filter_layout = QVBoxLayout(filter_wrap)
-            filter_layout.setContentsMargins(0, 0, 0, SPACE_S)
-            filter_layout.addWidget(self.filter_bar)
-            list_layout.addWidget(filter_wrap)
-            list_layout.addWidget(self.view.list, stretch=1)
-            splitter.addWidget(list_panel)
-            # The entity icon consumes 24 px including its text gap. Reserve
-            # enough additional width for the icon and an ordinary entity
-            # name such as ``SearchMap_1`` beside the longest common status
-            # badge, rather than introducing immediate elision.
-            self.view.list.setMinimumWidth(VIEWER_LIST_MIN_WIDTH_PX)
-            viewer_panel.setMinimumWidth(VIEWER_CANVAS_MIN_WIDTH_PX)
-            # Keep the right-side list wide enough for status summaries while
-            # leaving the image viewer with most of the horizontal space. The
-            # user can still drag or collapse the splitter handle.
-            splitter.setSizes([1180, 300])
-            splitter.setStretchFactor(0, 6)
-            splitter.setStretchFactor(1, 1)
-            splitter.setCollapsible(0, False)
-            splitter.setCollapsible(1, True)
+    def create_list_column(self, viewer_panel: QWidget) -> None:
+        """Lay the list out in its panel, in the tab's slot of the list column (D1).
 
-        return splitter
+        The column's width is the work area's: one width for every tab, one
+        explicit minimum. The page keeps the viewer's minimum.
+        """
 
-    def create_widgets(self, show_list: bool, status_segments: tuple[str, ...] = ("failed", "complete")) -> None:
-        self.view.list = SmoothScrollTree(self.view)
+        list_panel = self.list_panel
+        list_layout = QVBoxLayout(list_panel)
+        list_layout.setContentsMargins(0, 0, 0, 0)
+        list_layout.setSpacing(0)
+        # The heading and the band run the column's full width, level with
+        # the scope line and the tab bar; the rest keeps the column inset.
+        list_layout.addWidget(self.heading)
+        list_layout.addWidget(self.band)
+        body = QVBoxLayout()
+        inset_list_column(body)
+        body.setSpacing(0)
+        filter_wrap = QWidget(list_panel)
+        filter_layout = QVBoxLayout(filter_wrap)
+        filter_layout.setContentsMargins(0, SPACE_S, 0, SPACE_S)
+        filter_layout.addWidget(self.filter_bar)
+        body.addWidget(filter_wrap)
+        body.addWidget(self.view.list, stretch=1)
+        list_layout.addLayout(body, stretch=1)
+        mount_in_slot(self.list_slot, list_panel)
+        # The column's one minimum holds the tree at its floor; the entity
+        # icon, an ordinary name and the longest common badge fit at the
+        # default width (LIST_COLUMN_WIDTH_PX).
+        self.view.list.setMinimumWidth(VIEWER_LIST_FLOOR_PX)
+        viewer_panel.setMinimumWidth(VIEWER_CANVAS_MIN_WIDTH_PX)
+
+    def create_widgets(self, list_slot: QWidget, status_segments: tuple[str, ...] = ("failed", "complete")) -> None:
+        # Built in the tab's slot of the shared list column, in place (rule A2).
+        self.list_slot = list_slot
+        self.list_panel = ListPanel(list_slot, on_escape=self.view.close_overlay_panel)
+        self.view.list = SmoothScrollTree(self.list_panel)
         self.view.list.setObjectName("viewerList")
+        # The current row carries the keyboard ring (``ViewerListDelegate``).
+        self.view.list.setProperty(OWN_RING_PROPERTY, True)
         # Every lookup of a row by its object goes through this, never a position.
         self.rows = RowIndex(self.view.list)
         self.view.list.setColumnCount(1)
         self.view.list.setHeaderHidden(True)
-        self.view.list.setIconSize(QSize(16, 16))
+        self.view.list.setIconSize(icon_size(ICON_STANDARD))
         # A flat list: no row ever has children. The branch column it used to
         # reserve took the selection colour as a separate block beside the
         # row's own fill (plan C9), and cost the names 12 px.
@@ -121,21 +138,29 @@ class ViewerListPane:
         list_delegate = ViewerListDelegate(self.view.list)
         list_delegate.hover_animator = ItemHoverAnimator(self.view.list)
         list_delegate.selection_glide = SelectionGlide(self.view.list)
+        list_delegate.selection_glide.hover = list_delegate.hover_animator
         self.view.list.setItemDelegate(list_delegate)
         self.view.list.setAlternatingRowColors(False)
         self.view.list.setMouseTracking(True)
         self.view.list.currentItemChanged.connect(self.selection.item_changed)
         self.view.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.list.customContextMenuRequested.connect(self.context_menu)
-        self.view.list.setVisible(show_list)
 
-        self.filter_bar = ListFilterBar(self.view, offered=status_segments)
-        self.filter_bar.setVisible(show_list)
+        self.filter_bar = ListFilterBar(self.list_panel, offered=status_segments)
         self.filter_bar.query_changed.connect(self.on_query_changed)
-        self.view.list_header = QLabel("Items", self.view)
-        self.view.list_header.setObjectName("viewerPanelHeader")
-        self.view.list_header.setVisible(show_list)
+        # The shared heading row (list column D1, L1b): the title and the toggle.
+        self.heading = ListHeading("Items", self.list_panel)
+        self.view.list_header = self.heading.title
+        # The status segments stand in the band, level with the tabs.
+        self.band = ListBandRow(self.list_panel)
+        self.band.set_content(self.filter_bar.take_segments())
         self.create_collapse_controls()
+
+    def set_band(self, band: ListBand) -> None:
+        """Line the heading up with the scope line and the band with the tab bar."""
+
+        self.heading.set_band(band)
+        self.band.set_band(band)
 
     # ------------------------------------------------- a list of one, collapsed
 
@@ -148,7 +173,7 @@ class ViewerListPane:
         if path is None:
             action = menu.addAction("No image path recorded")
             action.setEnabled(False)
-            action.setToolTip("This row has no recorded image file.")
+            action.setToolTip("This row has no recorded image file")
         else:
             add_path_actions(menu, path, path.name)
         return menu
@@ -167,16 +192,15 @@ class ViewerListPane:
         is this tab's, for the window's lifetime: nothing stores it.
         """
 
-        self.list_panel: QWidget | None = None
         self.list_collapsed = False
-        self.list_toggle = QToolButton(self.view)
-        self.list_toggle.setObjectName("viewerListToggle")
-        self.list_toggle.setText("Hide list")
+        #: Whether this tab wants the list column (list_presence); the work area shows it.
+        self.wanted = False
+        #: No object rows and no filter: the tab has nothing to list (the tabs run to the page edge).
+        self.empty = True
+        self.list_toggle = self.heading.toggle
         self.list_toggle.setToolTip("Hide the list: there is one item, and it stays selected")
         self.list_toggle.setAccessibleName("Hide the list")
-        self.list_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.list_toggle.clicked.connect(lambda: self.set_list_collapsed(True))
-        self.list_toggle.setVisible(False)
 
         self.compact_row = QWidget(self.view)
         self.compact_row.setObjectName("viewerCompactSelector")
@@ -192,12 +216,18 @@ class ViewerListPane:
         self.compact_selector.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.compact_selector.setMenu(QMenu(self.compact_selector))
         layout.addWidget(self.compact_selector)
+        # The row's status, drawn as Context's pill (Q2): with the list
+        # collapsed, nothing else on the page says it.
+        self.compact_status = QLabel("", self.compact_row)
+        self.compact_status.setObjectName("viewerChipStatus")
+        self.compact_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.compact_status.setVisible(False)
+        layout.addWidget(self.compact_status)
         layout.addStretch(1)
         self.show_list_button = QToolButton(self.compact_row)
         self.show_list_button.setObjectName("viewerShowList")
         self.show_list_button.setText("Show list")
         self.show_list_button.setAccessibleName("Show the list")
-        self.show_list_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.show_list_button.clicked.connect(lambda: self.set_list_collapsed(False))
         layout.addWidget(self.show_list_button)
         self.compact_row.setVisible(False)
@@ -208,6 +238,54 @@ class ViewerListPane:
         self.list_collapsed = collapsed
         self.sync_collapse()
         (self.show_list_button if collapsed else self.view.list).setFocus(Qt.FocusReason.OtherFocusReason)
+        self.view.rows_replaced.emit()
+
+    # ------------------------------------------- stacked Context (D9 V4)
+
+    def list_shown(self) -> bool:
+        """The list is wanted with rows (not collapsed, not empty): the column shows it."""
+
+        return self.wanted and next(iter(self.rows.object_rows()), None) is not None
+
+    def stacked_list_height(self) -> int:
+        """The height the list column needs to show every row, from the fixed
+        row heights rather than painted geometry: its header, the filter and
+        segments, each object row and each group header or divider row.
+
+        Every row counts, shown or hidden, so filter typing and segment
+        clicks never change the answer.
+        """
+
+        tree = self.view.list
+        rows = list_rows_height(tree.topLevelItem(index) for index in range(tree.topLevelItemCount()))
+        return self.list_chrome_height() + rows + 2 * tree.frameWidth()
+
+    def list_chrome_height(self) -> int:
+        """The header row and the filter above the tree, from their size hints."""
+
+        def height(layout: QLayout) -> int:
+            margins = layout.contentsMargins()
+            total = margins.top() + margins.bottom()
+            for index in range(layout.count()):
+                item = layout.itemAt(index)
+                widget, inner = item.widget(), item.layout()
+                if inner is not None:
+                    total += height(inner)
+                elif widget is not None and widget is not self.view.list and not widget.isHidden():
+                    # Within its limits: the heading and the band take fixed
+                    # heights from the header rows, which the hint ignores.
+                    total += widget.sizeHint().boundedTo(widget.maximumSize()).expandedTo(widget.minimumSize()).height()
+            return total
+
+        return height(self.list_panel.layout())
+
+    def set_stacked(self, stacked: bool) -> None:
+        """While Context stands under the list (its height fixed by the column),
+        the tree may give up all of its rows' height to a line the filter adds
+        above it ("2 of 5 shown"), so Context never moves while the user filters.
+        An explicit minimum replaces the tree's size hint's."""
+
+        self.view.list.setMinimumHeight(1 if stacked else 0)
 
     def sync_collapse(self) -> None:
         """Show the list, or its compact row, as this tab's rows and choice say.
@@ -217,22 +295,25 @@ class ViewerListPane:
         next time this tab holds one.
         """
 
-        panel = self.list_panel
-        if panel is None:
-            return
         rows = list(self.rows.object_rows())
-        one_row = len(rows) == 1
-        filtered = self.filter_bar.is_filtered()
-        collapsed = self.list_collapsed and one_row and not filtered
-        self.list_toggle.setVisible(one_row)
-        panel.setVisible((bool(rows) or filtered) and not collapsed)
+        collapsed, wanted = list_presence(source_rows=len(rows), filtered=self.filter_bar.is_filtered(),
+                                          collapse_chosen=self.list_collapsed)
+        self.list_toggle.setVisible(len(rows) == 1)
         self.compact_row.setVisible(collapsed)
+        empty = not rows and not self.filter_bar.is_filtered()
+        if (wanted, empty) != (self.wanted, self.empty):
+            # The work area shows or hides the column (list column D1), and
+            # refits the tabs when the tab gains or loses its last row.
+            self.wanted, self.empty = wanted, empty
+            self.view.list_wanted_changed.emit()
         if collapsed:
             row = rows[0]
             name = str(row.data(0, LIST_PRIMARY_ROLE) or row.text(0))
             self.compact_heading.setText(_singular_title_for_items(self.selection.items))
             self.compact_selector.setText(name)
             self.compact_selector.setToolTip(f"{name}: the one item in this list")
+            self.show_compact_status(str(row.data(0, LIST_STATUS_ROLE) or ""),
+                                     str(row.data(0, LIST_STATUS_MEANING_ROLE) or ""))
             menu = self.compact_selector.menu()
             menu.clear()
             action = menu.addAction(name)
@@ -248,6 +329,30 @@ class ViewerListPane:
                     self.view.list.setCurrentItem(row)
                 finally:
                     self.view.list.blockSignals(blocked)
+
+    def show_compact_status(self, status: str, meaning: str = "") -> None:
+        """The one row's status beside the selector; hidden when the row has none.
+
+        Its tooltip gives Help's meaning of the row's typed status
+        (``row_status_meaning``), so "Incomplete" says whether the row is
+        partial or incomplete, which the word alone cannot (P13 T23).
+        """
+
+        chip = self.compact_status
+        tooltip = (f"{status} — {meaning}" if meaning else status) if status else ""
+        if chip.text() != status or chip.toolTip() != tooltip:
+            chip.setText(status)
+            chip.setToolTip(tooltip)
+            chip.setAccessibleName(f"Status: {status}" if status else "")
+        tone = status_tone(status) if status else "neutral"
+        if chip.property("tone") != tone:
+            # The list-row badge's tone, which the stylesheet colours, so a
+            # failed item reads red here as in its row and follows a theme switch.
+            chip.setProperty("tone", tone)
+            style = chip.style()
+            style.unpolish(chip)
+            style.polish(chip)
+        chip.setVisible(bool(status))
 
     # ----------------------------------------------------------------- query
 
@@ -281,9 +386,11 @@ class ViewerListPane:
         total = 0
         in_scope_count = 0
         tag_counts: dict[str, int] = {}
+        any_status = False
         for item in self.rows.object_rows():
             total += 1
             status = str(item.data(0, LIST_STATUS_ROLE) or "")
+            any_status = any_status or bool(status)
             summary = str(item.data(0, LIST_SUMMARY_ROLE) or "")
             row_tags = item.data(0, LIST_TAGS_ROLE) or ()
             keys = self.filter_bar.row_keys
@@ -298,6 +405,7 @@ class ViewerListPane:
                 visible_count += 1
         self.rows.refresh_groups(failed_filtered="failed" in parsed.tags)
         # The segments say how many rows each status has, whatever the box says.
+        self.filter_bar.set_segments_shown(any_status or not total)
         self.filter_bar.set_counts(tag_counts, in_scope_count)
         self.filter_bar.set_result(visible_count, total)
         self.sync_collapse()
@@ -346,7 +454,7 @@ class ViewerListPane:
         status = display_status_label(raw_status) if raw_status else ""
         summary = list_status.summary if list_status is not None else _summary_for_item(value)
         tooltip = list_status.tooltip if list_status is not None else ""
-        tooltip_text = tooltip or (f"{label}\n{summary}" if summary else label)
+        tooltip_text = tooltip or "\n".join(part for part in (label, summary, note_for_item(value)) if part)
         if list_status_mark(status) == "glyph" and "status:" not in tooltip_text.lower():
             # The row shows a glyph instead of the word (plan C6); name it here.
             tooltip_text = f"{tooltip_text}\nStatus: {status}"
@@ -354,11 +462,14 @@ class ViewerListPane:
         tree_item.setData(0, LIST_PRIMARY_ROLE, label)
         tree_item.setData(0, LIST_SUMMARY_ROLE, summary)
         tree_item.setData(0, LIST_STATUS_ROLE, status)
+        tree_item.setData(0, LIST_STATUS_MEANING_ROLE, row_status_meaning(raw_status) if raw_status else "")
+        note = note_for_item(value)
+        tree_item.setData(0, LIST_NOTE_ROLE, note)
         tree_item.setData(0, LIST_TOOLTIP_ROLE, tooltip_text)
         tree_item.setData(0, LIST_TAGS_ROLE, sorted(list_status.tags) if list_status is not None else [])
         # A screen reader otherwise announces the label alone, dropping the
         # status chip and summary that are the point of the row.
-        announced = ", ".join(part for part in (label, status, summary) if part)
+        announced = ", ".join(part for part in (label, status, summary, note) if part)
         tree_item.setData(0, Qt.ItemDataRole.AccessibleTextRole, announced)
 
     def refresh_row_decorations(self) -> None:
@@ -375,7 +486,7 @@ class ViewerListPane:
         sources_for: Callable[[Any], PreviewSources],
         *,
         markers_for: Callable[[Any], list[ImageMarker]] | None = None,
-        item_status_for: Callable[[Any], ItemListStatus] | None = None,
+        item_status_for: Callable[[Any], ItemListStatus | None] | None = None,
         prepared_sources: dict[str, PreviewSources] | None = None,
     ) -> None:
         """Re-point the callbacks without tearing the list down.
@@ -521,12 +632,16 @@ class ViewerListPane:
     def set_status(self, path: Path, slice_count: int, warnings: list[str], source: str) -> None:
         self.set_status_text(
             self.compact_path_status(source, path, slice_count=slice_count, warnings=warnings),
-            tooltip=self.path_status_tooltip(source, path, slice_count=slice_count, warnings=warnings),
+            tooltip=self.path_status_tooltip(source, path, warnings=warnings),
             tone="warn" if warnings else "",
+            brief=brief_status("", warnings),
         )
 
-    def set_status_text(self, text: str, *, tooltip: str | None = None, tone: str = "") -> None:
+    def set_status_text(self, text: str, *, tooltip: str | None = None, tone: str = "", brief: str = "") -> None:
         """The line under the canvas, for exceptions only (design review F7).
+
+        A tilt series has no such line: its band says ``brief`` under the
+        readout, and keeps the file, the path and each warning in the tooltip.
 
         It is the only place a JPEG fallback, an unreadable MRC or the image's
         parse warnings are said, so those take a tone (harmonisation A3). A
@@ -534,14 +649,14 @@ class ViewerListPane:
         and the badge's, so empty text hides the line altogether.
         """
 
+        band = self.view.parts.frame_scrubber.band
+        if band is not None:
+            band.set_message(brief, tooltip or text, tone)
+            return
         self.view.status.setText(text)
         self.view.status.setToolTip(tooltip or text)
         self.view.status.setVisible(bool(text))
-        if (self.view.status.property("tone") or "") != tone:
-            self.view.status.setProperty("tone", tone)
-            style = self.view.status.style()
-            style.unpolish(self.view.status)
-            style.polish(self.view.status)
+        set_tone(self.view.status, tone)
 
     def compact_path_status(
         self,
@@ -551,7 +666,7 @@ class ViewerListPane:
         slice_count: int = 1,
         warnings: list[str] | None = None,
     ) -> str:
-        # The frame is in the readout beside the scrubber; the tooltip keeps it.
+        # The frame is in the readout beside the scrubber.
         warning_text = warning_count_text(warnings or [])
         if not warning_text and source in PLAIN_PROVENANCE:
             return ""
@@ -562,34 +677,11 @@ class ViewerListPane:
         source: str,
         path: Path,
         *,
-        slice_count: int = 1,
         warnings: list[str] | None = None,
     ) -> str:
-        frame = self.view.parts.frame_scrubber.frame_text(slice_count)
-        frame_line = f"\n{frame}" if frame else ""
-        return f"{source}: {path}{frame_line}{warning_tooltip(warnings or [])}"
-
-    def fit_list_minimum(self) -> None:
-        """Lower the list's minimum only as far as the viewer needs (plan F3.5).
-
-        Depends on the splitter's width alone, which the tab's layout sets, so
-        changing the minimum cannot feed back into the width it was fitted to.
-        """
-
-        splitter = getattr(self, "list_splitter", None)  # None while being built
-        if splitter is None or splitter.count() < 2:
-            return
-        viewer = splitter.widget(0)
-        viewer_minimum = max(viewer.minimumWidth(), viewer.minimumSizeHint().width())
-        room = splitter.width() - splitter.handleWidth() - viewer_minimum
-        layout = self.list_panel.layout()
-        if layout is not None:
-            margins = layout.contentsMargins()
-            room -= margins.left() + margins.right()
-        minimum = max(VIEWER_LIST_FLOOR_PX, min(VIEWER_LIST_MIN_WIDTH_PX, room))
-        if self.view.list.minimumWidth() != minimum:
-            self.view.list.setMinimumWidth(minimum)
-
+        """The file and its warnings. Not the frame: on the Tilt series tab the
+        band's live sentence says it, once (P9.6, CC11)."""
+        return f"{source}: {path}{warning_tooltip(warnings or [])}"
 
 
 LOCAL_KEYS = (

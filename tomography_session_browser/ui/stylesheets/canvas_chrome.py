@@ -40,7 +40,6 @@ QPushButton#viewerToolButton:hover {{
     color: {canvas_text_strong};
 }}
 
-
 QPushButton#viewerToolButton:checked {{
     background: {canvas_primary_fill};
     border-color: {canvas_primary_fill};
@@ -75,14 +74,6 @@ QPushButton#viewerZoomButton:hover {{
     color: {canvas_text_strong};
 }}
 
-
-QPushButton#viewerZoomButton:focus,
-QPushButton#viewerToolButton:focus,
-QPushButton#viewerToolButton:checked:focus,
-QPushButton#viewerToolButton:checked:hover:focus {{
-    border-color: {canvas_accent};
-}}
-
 /* Rounded as the shell is, so no square corner of this border shows past the
    curve; the shell's ``CanvasFrame`` paints the visible edge over it, since
    the square viewport covers this border's own arc. */
@@ -91,8 +82,17 @@ QGraphicsView#viewerCanvas {{
     border-radius: {radius_card}px;
 }}
 
-QGraphicsView#viewerCanvas:focus {{
-    border-color: {canvas_accent};
+/* With a band under it the image has no edge of its own there: a transparent
+   border showed the page as a light line, and the focus colour a second one. */
+QGraphicsView#viewerCanvas[banded="true"] {{
+    border-color: {canvas_canvas};
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+}}
+
+QWidget#viewerCanvasShell[banded="true"] {{
+    background: {canvas_canvas};
+    border: 0;
 }}
 
 QWidget#viewerOverlayPanel,
@@ -119,6 +119,25 @@ QWidget#viewerOverlayPanel QCheckBox:hover {{
 /* The presets under Show: the panel's main choice, so in the full text colour. */
 QWidget#viewerOverlayPanel QRadioButton#viewerOverlayPreset {{
     color: {canvas_text};
+}}
+
+/* The preset radios: the accent ring and dot, not the desktop's accent (polish batch 8, D8). */
+QWidget#viewerOverlayPanel QRadioButton#viewerOverlayPreset::indicator {{
+    width: 10px;
+    height: 10px;
+    border: 1px solid {canvas_control_border}; /* 3:1 on the panel */
+    border-radius: 6px; /* pill */
+    background: {canvas_surface};
+}}
+
+QWidget#viewerOverlayPanel QRadioButton#viewerOverlayPreset::indicator:checked {{
+    border-color: {canvas_accent};
+    image: url("{canvas_radio_dot_icon}");
+}}
+
+QWidget#viewerOverlayPanel QRadioButton#viewerOverlayPreset::indicator:disabled {{
+    border-color: {canvas_border};
+    background: {canvas_surface_alt};
 }}
 
 QWidget#viewerOverlayPanel QCheckBox::indicator {{
@@ -174,13 +193,30 @@ QWidget#viewerOverlayPanel QPushButton:hover {{
     border-color: {canvas_accent_line};
 }}
 
-
 QWidget#viewerOverlayPanel QScrollBar:vertical {{
     background: {canvas_panel};
 }}
 
 QWidget#viewerOverlayPanel QScrollBar::handle:vertical {{
     background: {canvas_scroll_thumb};
+}}
+
+/* The canvas's own scroll bars (a zoomed image) take the canvas colours in
+   both themes, as the zoom stack and the badges do (J14). */
+QGraphicsView#viewerCanvas QScrollBar:vertical,
+QGraphicsView#viewerCanvas QScrollBar:horizontal,
+QGraphicsView#viewerCanvas::corner {{
+    background: {canvas_panel};
+}}
+
+QGraphicsView#viewerCanvas QScrollBar::handle:vertical,
+QGraphicsView#viewerCanvas QScrollBar::handle:horizontal {{
+    background: {canvas_scroll_thumb};
+}}
+
+QGraphicsView#viewerCanvas QScrollBar::handle:vertical:hover,
+QGraphicsView#viewerCanvas QScrollBar::handle:horizontal:hover {{
+    background: {canvas_text_muted};
 }}
 
 /* The Atlas Positions card above the scale bar: the same surface as the panel. */
@@ -207,9 +243,62 @@ QFrame#positionsCard QFrame#positionsCardRule {{
     margin: 0 12px;
 }}
 
-QFrame#positionsCard QToolButton#positionsCardCollapse {{
-    color: {canvas_text_muted};
+/* The header pill (plan C2): the left half opens and closes the card, the right
+   half is Colour by. Each half sits 4 px inside the card, so its outer corners
+   are the card radius minus 4 (radius_control), and the corners at the divider
+   are radius_badge. Open, the bottom corners no longer meet the card's corners,
+   so they become radius_badge too. */
+QFrame#positionsCard QPushButton#positionsCardToggle,
+QFrame#positionsCard QPushButton#positionsCardColour {{
     background: transparent;
+    border: 1px solid transparent;
+    padding: 0;
+    min-height: 0;
+    color: {canvas_text};
+}}
+
+QFrame#positionsCard QPushButton#positionsCardToggle {{
+    border-top-left-radius: {radius_control}px;
+    border-bottom-left-radius: {radius_control}px;
+    border-top-right-radius: {radius_badge}px;
+    border-bottom-right-radius: {radius_badge}px;
+}}
+
+QFrame#positionsCard QPushButton#positionsCardToggle[alone="true"] {{
+    border-top-right-radius: {radius_control}px;
+    border-bottom-right-radius: {radius_control}px;
+}}
+
+QFrame#positionsCard QPushButton#positionsCardToggle[open="true"] {{
+    border-bottom-left-radius: {radius_badge}px;
+    border-bottom-right-radius: {radius_badge}px;
+}}
+
+QFrame#positionsCard QPushButton#positionsCardColour {{
+    border-top-left-radius: {radius_badge}px;
+    border-bottom-left-radius: {radius_badge}px;
+    border-top-right-radius: {radius_control}px;
+    border-bottom-right-radius: {radius_control}px;
+}}
+
+QFrame#positionsCard QPushButton#positionsCardColour[open="true"] {{
+    border-bottom-right-radius: {radius_badge}px;
+}}
+
+QFrame#positionsCard QPushButton#positionsCardToggle:hover,
+QFrame#positionsCard QPushButton#positionsCardColour:hover,
+QFrame#positionsCard QPushButton#positionsCardToggle:pressed,
+QFrame#positionsCard QPushButton#positionsCardColour:pressed {{
+    background: {canvas_surface_alt};
+}}
+
+QFrame#positionsCard QLabel#positionsCardColourText {{
+    color: {canvas_text};
+    background: transparent;
+}}
+
+QFrame#positionsCard QFrame#positionsCardDivider {{
+    background: {canvas_border_strong};
     border: none;
 }}
 
@@ -222,19 +311,6 @@ QFrame#positionsCard QPushButton#positionsCardFrom {{
 }}
 
 QFrame#positionsCard QPushButton#positionsCardFrom:hover {{
-    background: {canvas_surface_alt};
-    border-color: {canvas_accent_line};
-}}
-
-/* Colour by in the card's header: names the colour mode, opens its menu. */
-QFrame#positionsCard QPushButton#positionsCardColour {{
-    background: transparent;
-    border: 1px solid {canvas_control_border};
-    color: {canvas_text};
-    padding: 2px 6px;
-}}
-
-QFrame#positionsCard QPushButton#positionsCardColour:hover {{
     background: {canvas_surface_alt};
     border-color: {canvas_accent_line};
 }}
@@ -259,13 +335,6 @@ QPushButton#positionsFromChip:hover {{
     border-color: {canvas_accent_line};
 }}
 
-QToolButton#positionsCardCollapse:focus,
-QPushButton#positionsCardFrom:focus,
-QPushButton#positionsCardColour:focus,
-QPushButton#positionsFromChip:focus {{
-    border: 1px solid {canvas_accent};
-}}
-
 QLabel#viewerImageBadge {{
     color: {canvas_text};
     padding: 6px 10px;
@@ -281,6 +350,15 @@ QLabel#viewerZoomLabel {{
     font-family: {mono_font};
     font-size: {type_caption}pt;
     padding: 0;
+}}
+
+/* A band joined to the bottom of an image: the Tomograms planes, the tilt
+   series frames. */
+QWidget[canvasBand="true"] {{
+    background: {canvas_background};
+    border-top: 1px solid {canvas_border};
+    border-bottom-left-radius: {radius_card}px;
+    border-bottom-right-radius: {radius_card}px;
 }}
 
 /* End of canvas chrome. */

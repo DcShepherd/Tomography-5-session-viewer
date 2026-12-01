@@ -3,6 +3,7 @@ from __future__ import annotations
 from tomography_session_browser.ui.dashboard.constants import LOGGER
 from PySide6.QtCore import QElapsedTimer
 from PySide6.QtWidgets import QLabel, QWidget
+from tomography_session_browser.presentation.dashboard.coverage import missing_value_sentence
 from tomography_session_browser.presentation.dashboard.models import DashboardModel
 from tomography_session_browser.ui.widgets.defocus_plot import DefocusScatterPlot
 from tomography_session_browser.ui.widgets.time_chart import TIME_CHART_DEFOCUS_MIN_HEIGHT
@@ -19,11 +20,14 @@ def build_defocus_readout_card(dashboard: SessionDashboard, model: DashboardMode
     card.setMinimumHeight(360)
     layout = card_layout(card)
 
-    header, coverage = card_header(
+    # No line at full coverage; otherwise how many have no value (D9 V2.5).
+    missing = missing_value_sentence(
+        model.defocus_readout.defocus_tilt_series, model.defocus_readout.total_tilt_series, "defocus"
+    )
+    header, _coverage = card_header(
         "DEFOCUS READOUT",
-        f"{model.defocus_readout.defocus_tilt_series:,} / "
-        f"{model.defocus_readout.total_tilt_series:,} tilt series",
-        "Tilt series with per-image MRC or MDOC Defocus values / tilt series in this selection",
+        missing,
+        "These tilt series have no per-image MRC or MDOC Defocus value" if missing else None,
     )
     layout.addLayout(header)
 

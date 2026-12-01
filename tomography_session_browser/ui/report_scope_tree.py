@@ -16,12 +16,13 @@ of its own: Qt's item view does.
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QModelIndex, QPersistentModelIndex, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QHoverEvent, QPainter, QPen
+from PySide6.QtGui import QColor, QHoverEvent, QPainter
 from PySide6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem, QWidget
 
 from tomography_session_browser.presentation.design_tokens import RADIUS_CONTROL
 from tomography_session_browser.ui.motion import ItemHoverAnimator
 from tomography_session_browser.ui.theme import current_palette
+from tomography_session_browser.ui.widgets.focus_ring import OWN_RING_PROPERTY, ring_colour, ring_path
 from tomography_session_browser.ui.widgets.keyboard_focus import keyboard_focus_reason
 
 _Press = tuple[QPersistentModelIndex, Qt.CheckState]
@@ -33,6 +34,7 @@ class ReportScopeTree(QTreeWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("reportScopeTree")
+        self.setProperty(OWN_RING_PROPERTY, True)  # The current row carries the ring.
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)  # Ticks choose the rows.
         # A double click is two clicks on the box: it does not also fold the row.
         self.setExpandsOnDoubleClick(False)
@@ -211,7 +213,5 @@ class ReportScopeTree(QTreeWidget):
         if self.focus_ring_visible() and row == self.currentIndex().siblingAtColumn(0):
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setPen(QPen(QColor(palette.accent), 1.5))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(rect.adjusted(0.75, 0.75, -0.75, -0.75), RADIUS_CONTROL, RADIUS_CONTROL)
+            painter.fillPath(ring_path(QRectF(rect), RADIUS_CONTROL, inside=True), ring_colour(self))
             painter.restore()

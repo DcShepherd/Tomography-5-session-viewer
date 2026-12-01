@@ -66,7 +66,7 @@ METRIC_COLUMNS = (
     ("imod.tiltalign.mean", "Mean residual"),
     ("imod.tiltalign.weighted_mean", "Weighted mean residual"),
     ("warp.ctf_resolution", "CTF fit"),
-    ("warp.ctf.defocus", "Defocus"),
+    ("warp.ctf.defocus", "Mean defocus"),
     ("warp.ctf.defocus_delta", "Astigmatism delta"),
     ("imod.tomopitch.specimen_thickness", "IMOD positioning thickness"),
 )

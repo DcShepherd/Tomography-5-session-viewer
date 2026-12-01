@@ -10,10 +10,12 @@ from typing import Any
 from tomography_session_browser.diagnostics.profiling import LoadingProfiler, NULL_PROFILE
 from tomography_session_browser.domain.identity import entity_key_text
 from tomography_session_browser.domain.models import SearchTile
+from tomography_session_browser.presentation.viewer_items import has_list_status
 from tomography_session_browser.parsers.path_utils import natural_key
-from tomography_session_browser.presentation.viewer_entries import Entry, entries_for_tab
+from tomography_session_browser.presentation.viewer_entries import PROJECT_STACKS_LABEL, Entry, entries_for_tab
 from tomography_session_browser.presentation.workspace import EntityKind, Scope, Workspace
 from tomography_session_browser.presentation.atlas_rows import atlas_list_status, atlas_row
+from tomography_session_browser.presentation.project_tree import ProjectTreeGroup
 from tomography_session_browser.presentation.scope_identity import prepared_tabs_key
 from tomography_session_browser.services.item_status import ItemListStatus, build_item_status_context, item_list_status
 from tomography_session_browser.services.preview_sources import (
@@ -152,7 +154,7 @@ def prepare_viewer_tabs(
             TabKey.SEARCH_MAP: search_maps,
             TabKey.SEARCH: search_tiles,
             TabKey.BATCH_POSITION: batch_positions,
-            TabKey.TILT_SERIES: tilt_series,
+            TabKey.TILT_SERIES: [*tilt_series, *workspace.project_stacks(scope)],
         }
     with profile.phase("prepare_item_status_context"):
         status_context = build_item_status_context(
@@ -175,7 +177,8 @@ def prepare_viewer_tabs(
                     available=value.image_path is not None and exists(value.image_path),
                 ) for value in items}
             else:
-                statuses = {entity_key_text(value): item_list_status(value, status_context) for value in items}
+                statuses = {entity_key_text(value): item_list_status(value, status_context) for value in items
+                            if has_list_status(value)}
         with profile.phase(f"prepare_{phase_label}_preview_sources", count=len(items)):
             source_for = VIEWER_TAB_SOURCES[label]
             sources = {entity_key_text(value): source_for(value, exists=exists) for value in items}
@@ -187,6 +190,9 @@ def prepare_viewer_tabs(
                 statuses=statuses,
                 batches=batch_positions,
                 inferred_labels=status_context.inferred_batch_labels,
+                # Under its own row, a folder's name alone says whose stacks these are.
+                stacks_label="" if isinstance(scope, ProjectTreeGroup) and scope.processing_source is not None
+                else PROJECT_STACKS_LABEL,
             )
         tabs[label] = PreparedViewerTab(label, grouped.items, statuses, sources, grouped.entries)
     return PreparedViewerTabs(prepared_tabs_key(scope), tabs, availability)

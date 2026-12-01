@@ -154,7 +154,7 @@ class ChangeReviewDialog(QDialog):
         chosen = self.model.chosen
         label = f"Accept {count_phrase(len(chosen), 'tomogram')}" if chosen else "Accept"
         BulkPixelDialog.set_action(self.accept_button, label, bool(chosen), bool(chosen),
-                                   "Record the files for the ticked tomograms." if chosen else "Tick at least one tomogram.")
+                                   "Record the files for the ticked tomograms" if chosen else "Tick at least one tomogram")
         action = self.route()
         self.show_button.setEnabled(bool(action and action.keys))
         count = len(action.keys) if action else 0

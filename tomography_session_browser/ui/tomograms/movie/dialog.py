@@ -21,7 +21,7 @@ from tomography_session_browser.presentation.tomogram_movie import (ACTIVE, FFMP
                                                                     NO_PIXEL_SIZE, ORTHO, ORTHO_REASON, SECTIONS,
                                                                     FrozenView, MovieAssessment, MovieSettings, assess,
                                                                     automatic, change_sweep, change_view, extension,
-                                                                    rate_hint, readout, step_hint)
+                                                                    preview_settings, rate_hint, readout, step_hint)
 from tomography_session_browser.services.movie.compose import NORMALS
 from tomography_session_browser.services.movie.models import (COMPRESSION, COMPRESSION_HINTS, FRAMES_ONLY, SAVES,
                                                               MovieFailure)
@@ -41,6 +41,8 @@ from tomography_session_browser.ui.tomograms.movie.timeline_bar import TimelineB
 from tomography_session_browser.ui.widgets.elided_label import ElidedLabel
 from tomography_session_browser.ui.widgets.link_button import LinkButton
 from tomography_session_browser.ui.widgets.switch import Switch
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
+from tomography_session_browser.ui.icons import icon_size
 
 if TYPE_CHECKING:
     from tomography_session_browser.ui.tomograms.movie.owner import MovieExport
@@ -48,7 +50,7 @@ if TYPE_CHECKING:
 FROZEN_NOTE = "The movie uses the view as it was when this dialog opened. Changes in the viewer do not change it."
 NO_HOLDS = "To hold on another frame, move the timeline to it and click Hold here."
 CLIP_TOOLTIP = "Save a 3 s test MP4 from the timeline position and play it"
-CHECKING = "Not available yet: the app is checking for FFmpeg."
+CHECKING = "Not available yet: the app is checking for FFmpeg"
 PRESS_O = "Press O in the viewer first."
 NO_PIXEL_SIZE_TIP = "Not available: the file has no pixel size"
 SHAPE_HINT = "Extra space is black. The image is not stretched or cut."
@@ -57,7 +59,7 @@ SWEEP_LABELS = {"XY": "XY · Z", "XZ": "XZ · Y", "YZ": "YZ · X"}
 PREVIEW_DELAY_MS = 60
 #: Board 3b: a 1200 × 1000 dialog with a 552 px settings column; the preview column takes the rest.
 DIALOG_SIZE, SETTINGS_WIDTH, PREVIEW_MIN_WIDTH = QSize(1200, 1000), 552, 400
-TITLE_WIDTH, FROZEN_WIDTH = 220, 400
+TITLE_WIDTH = 220
 #: The section open in the app's first movie dialog. Later dialogs open the one
 #: left open when the previous dialog closed (``MovieExport.open_section``).
 FIRST_SECTION = SECTIONS[0]
@@ -130,6 +132,10 @@ class MovieDialog(QDialog):
         self.refresh()
         self.fit_to_screen()
         self.opened_with = self.settings
+        # First focus on the main action (polish batch 7, H9); the scrubber while Export is off. Export
+        # can come on once the FFmpeg check returns: focus then moves to it, if the user has not moved it.
+        self.focus_export_when_ready = not self.export.isEnabled()
+        (self.export if self.export.isEnabled() else self.scrubber).setFocus(Qt.FocusReason.OtherFocusReason)
 
     @property
     def changed(self) -> bool:
@@ -156,11 +162,10 @@ class MovieDialog(QDialog):
         name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         source.addWidget(name, 1)
         left.addLayout(source)
+        # Under the title, left-aligned (polish batch 7, A4); it was right-aligned prose at the top right.
+        self.frozen_note = hint(self, FROZEN_NOTE)
+        left.addWidget(self.frozen_note)
         header.addLayout(left, 1)
-        frozen = hint(self, FROZEN_NOTE)
-        frozen.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
-        frozen.setFixedWidth(FROZEN_WIDTH)
-        header.addWidget(frozen, 0, Qt.AlignmentFlag.AlignTop)
         return header
 
     def build_preview(self) -> QWidget:
@@ -196,8 +201,8 @@ class MovieDialog(QDialog):
         self.time_readout.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row.addWidget(self.time_readout, 1)
         self.hold_here = outlined("Hold here", holder, "", "movieHoldHere")
-        self.hold_here.setIcon(themed_icon("pause", color=current_palette().accent, size=12))
-        self.hold_here.setIconSize(QSize(12, 12))
+        self.hold_here.setIcon(themed_icon("pause", color=current_palette().accent, size=ICON_STANDARD))
+        self.hold_here.setIconSize(icon_size(ICON_STANDARD))
         self.hold_here.clicked.connect(self.add_hold)
         row.addWidget(self.hold_here)
         row.addSpacing(SPACE_XS)
@@ -205,8 +210,8 @@ class MovieDialog(QDialog):
         for label, where in (("first", 0), ("middle", 1), ("last", 2)):
             button = outlined("", holder, f"Show the {label} frame")
             button.setAccessibleName(f"Show the {label} frame")
-            button.setIcon(themed_icon(f"frame-{label}", color=current_palette().text, size=14))
-            button.setIconSize(QSize(14, 14))
+            button.setIcon(themed_icon(f"frame-{label}", color=current_palette().text, size=ICON_STANDARD))
+            button.setIconSize(icon_size(ICON_STANDARD))
             button.clicked.connect(lambda _checked=False, where=where: self.jump(where))
             row.addWidget(button)
             self.jumps.append(button)
@@ -310,8 +315,8 @@ class MovieDialog(QDialog):
         self.last.valueChanged.connect(lambda value: self.change_timeline(last=value - 1))
         swap = QToolButton(parent)
         swap.setObjectName("movieSwap")
-        swap.setIcon(themed_icon("swap", color=current_palette().text, size=14))
-        swap.setIconSize(QSize(14, 14))
+        swap.setIcon(themed_icon("swap", color=current_palette().text, size=ICON_STANDARD))
+        swap.setIconSize(icon_size(ICON_STANDARD))
         swap.setFixedSize(CONTROL_HEIGHT, CONTROL_HEIGHT)
         swap.setAccessibleName("Swap From and To")
         swap.setToolTip("Exchange From and To. The sweep then goes the other way.")
@@ -425,7 +430,7 @@ class MovieDialog(QDialog):
         self.folder_text = ElidedLabel("", mode=Qt.TextElideMode.ElideMiddle, parent=parent)
         self.folder_text.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.folder_kind = hint(parent, "The snapshot folder", wrap=False)
-        change = outlined("Change…", parent, "Select the folder for the movie", "movieOutlineButton")
+        change = outlined("Change", parent, "Select the folder for the movie", "movieOutlineButton")
         change.clicked.connect(self.choose_folder)
         folder_row = SettingRow(parent, "Folder", self.folder_text, self.folder_kind, change)
         self.folder_error = note(parent)
@@ -456,19 +461,20 @@ class MovieDialog(QDialog):
         row = QHBoxLayout(footer)
         row.setContentsMargins(SPACE_XL, SPACE_M, SPACE_XL, SPACE_M)
         row.setSpacing(SPACE_S)
-        self.clip = QPushButton("Preview clip", footer)
-        self.clip.setIcon(themed_icon("play", color=current_palette().text, size=12))
-        self.clip.setIconSize(QSize(12, 12))
-        self.clip.clicked.connect(lambda: self.owner.preview_clip(self.view, self.settings, self.index))
-        row.addWidget(self.clip)
-        row.addStretch()
-        cancel = QPushButton("Cancel", footer)
-        cancel.clicked.connect(self.reject)
-        row.addWidget(cancel)
+        # The message sheet's order (polish batch 7, Q-DL-9): at the left, the main action first.
         self.export = QPushButton("Export movie", footer)
         self.export.setObjectName("primaryButton")
         self.export.clicked.connect(self.accept_export)
         row.addWidget(self.export)
+        self.clip = QPushButton("Preview clip", footer)
+        self.clip.setIcon(themed_icon("play", color=current_palette().text, size=ICON_STANDARD))
+        self.clip.setIconSize(icon_size(ICON_STANDARD))
+        self.clip.clicked.connect(lambda: self.owner.preview_clip(self.view, self.settings, self.index))
+        row.addWidget(self.clip)
+        self.cancel = QPushButton("Cancel", footer)
+        self.cancel.clicked.connect(self.reject)
+        row.addWidget(self.cancel)
+        row.addStretch()
         return footer
 
     def fit_to_screen(self) -> None:
@@ -625,8 +631,9 @@ class MovieDialog(QDialog):
             self.preview_timer.start()
 
     def request_frame(self) -> None:
-        if self.plan is not None and self.plan.timeline is not None and self.plan.geometry is not None and not self.plan.errors:
-            self.owner.request_frame(self.view, self.settings, self.index)
+        plan = self.plan
+        if plan is not None and plan.timeline is not None and plan.geometry is not None and not plan.preview_errors:
+            self.owner.request_frame(self.view, preview_settings(plan, self.settings), self.index)
 
     def show_frame(self, _generation: int, index: int, frame: np.ndarray) -> None:
         if index == self.index:
@@ -641,6 +648,10 @@ class MovieDialog(QDialog):
             self.opened_with = replace(self.opened_with, save=FRAMES_ONLY)
             self.sync_controls()
         self.refresh()
+        if self.focus_export_when_ready and self.export.isEnabled():
+            self.focus_export_when_ready = False
+            if self.focusWidget() in (None, self.scrubber):
+                self.export.setFocus(Qt.FocusReason.OtherFocusReason)
 
     # Everything the dialog shows, from one set of settings.
     def refresh(self) -> None:
@@ -705,8 +716,8 @@ class MovieDialog(QDialog):
             self.scrubber.setRange(0, timeline.count - 1)
         self.index = min(self.index, timeline.count - 1)
         self.move_to(self.index)
-        if plan.errors:
-            self.preview.set_message(plan.errors[0])
+        if plan.preview_errors:
+            self.preview.set_message(plan.preview_errors[0])
         else:
             self.preview_timer.start()
 

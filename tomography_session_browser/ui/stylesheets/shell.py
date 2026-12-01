@@ -35,6 +35,15 @@ QFrame#contextDrawer {{
     border-left: 1px solid {border_strong};
 }}
 
+/* Context stacked under a short list (D9 V4, board 8 S1): one surface with
+   the list, no borders, one line between them. In its own column the
+   window's dock separator is that line, at its left edge. */
+QFrame#contextStackedHolder {{
+    background: {background};
+    border: 0;
+    border-top: 1px solid {border};
+}}
+
 QFrame#projectDrawer {{
     background: {background};
     border: 0;
@@ -49,7 +58,7 @@ QToolTip {{
     background: {surface};
     color: {text};
     border: 1px solid {border_strong};
-    border-radius: {radius_card}px;
+    border-radius: {radius_control}px;
     padding: 6px 8px;
 }}
 
@@ -91,16 +100,11 @@ QMenu::item:disabled:selected {{
 /* A Colour by mode with no data: greyed, but it takes the focus so that its
    reason (the tooltip and accessible description) can be read. It takes no
    fill, under the pointer or the focus, so it does not look selectable; the
-   keyboard focus shows as an outline only. The transparent border keeps the
-   row from moving when the focus arrives. */
+   app focus ring marks the keyboard focus inside the menu. */
 QWidget#positionsColourUnavailable {{
     background: transparent;
     border: 1px solid transparent;
     border-radius: {radius_control}px;
-}}
-
-QWidget#positionsColourUnavailable:focus {{
-    border-color: {accent};
 }}
 
 QWidget#positionsColourUnavailable QRadioButton:disabled {{
@@ -188,7 +192,6 @@ QToolBar QToolButton:hover {{
     border-color: {border};
 }}
 
-
 /* A checked toggle (Project, Context) is a soft fill, not a box: it was the
    only bordered action in a borderless toolbar (plan C12). */
 QToolBar QToolButton:checked {{
@@ -275,7 +278,7 @@ QPushButton {{
     border-radius: {radius_control}px;
     color: {text};
     padding: 0 12px;
-    min-height: 28px;
+    min-height: {control_inner}px;  /* 28 px with the border */
     font-weight: 500;
 }}
 
@@ -283,7 +286,6 @@ QPushButton:hover {{
     background: {surface_alt};
     border-color: {accent_line};
 }}
-
 
 QPushButton:checked {{
     background: {accent_soft};
@@ -315,10 +317,12 @@ QPushButton#primaryButton:hover {{
 }}
 
 /* A disabled primary action still reads as the primary one, muted, rather
-   than as a disabled secondary button (plan C13). */
+   than as a disabled secondary button (plan C13). Its fill is the sign: the
+   reserved 2 px border stays clear, since a tinted one read as a dashed second
+   ring at Qt's corner joins (native pass F5). */
 QPushButton#primaryButton:disabled {{
     background: {accent_soft};
-    border-color: {accent_line};
+    border-color: transparent;
     color: {text_muted};
 }}
 

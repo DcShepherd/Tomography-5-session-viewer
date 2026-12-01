@@ -2,12 +2,15 @@
 from tomography_session_browser.presentation.help_content import LocalBinding, InteractionKind
 from time import monotonic
 from shiboken6 import isValid
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QWidget,
                                QWidgetAction)
 from tomography_session_browser.presentation.design_tokens import CANVAS_CHROME, SPACE_M, SPACE_XS
 from tomography_session_browser.ui.icons import themed_icon
+from tomography_session_browser.ui.tomograms.commands import play_tooltip
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
+from tomography_session_browser.ui.icons import icon_size
 
 
 class Playback(QObject):
@@ -17,8 +20,8 @@ class Playback(QObject):
         # A round icon button on the canvas band; its name says Play or Pause.
         self.button = QPushButton(tab)
         self.button.setObjectName("tomogramPlay")
-        self.button.setIconSize(QSize(14, 14))
-        self.button.setToolTip("Play or pause the planes (Space)")
+        self.button.setIconSize(icon_size(ICON_STANDARD))
+        self.button.setToolTip(play_tooltip())
         self.button.clicked.connect(self.toggle)
         self.show_state(False)
         self.speed = QSpinBox(tab)
@@ -100,7 +103,7 @@ class Playback(QObject):
             return
         if hasattr(self.tab, "stage"):
             self.tab.stage.reset_scrubs()
-        self.button.setIcon(themed_icon("pause" if playing else "play", color=CANVAS_CHROME.text, size=14))
+        self.button.setIcon(themed_icon("pause" if playing else "play", color=CANVAS_CHROME.text, size=ICON_STANDARD))
         self.button.setAccessibleName("Pause" if playing else "Play")
         self.button.setProperty("playing", playing)
         self.button.style().unpolish(self.button)

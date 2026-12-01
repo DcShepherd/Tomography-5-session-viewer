@@ -23,6 +23,8 @@ from tomography_session_browser.ui.tomograms.folding_section import Fold
 from tomography_session_browser.ui.tomograms.image_settings import heading
 from tomography_session_browser.ui.tomograms.layout_controls import Versions
 from tomography_session_browser.ui.widgets.link_button import LinkButton
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
+from tomography_session_browser.ui.icons import icon_size
 
 if TYPE_CHECKING:
     from tomography_session_browser.ui.tomograms.movie.dialog import MovieDialog
@@ -76,7 +78,6 @@ class SectionLineButton(QAbstractButton):
         super().__init__(parent)
         self.setObjectName("movieSectionLine")
         self.setCheckable(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         # A button's height is fixed by default: this one is as tall as its sentence wraps at the card's width.
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
@@ -90,13 +91,23 @@ class SectionLineButton(QAbstractButton):
         self.sentence = QLabel(self)
         self.sentence.setObjectName("movieSectionText")
         self.sentence.setWordWrap(True)
+        # A problem in full, under the sentence (polish batch 7, H1).
+        self.detail = QLabel(self)
+        self.detail.setObjectName("movieNote")
+        self.detail.setProperty("kind", "error")
+        self.detail.setWordWrap(True)
+        self.detail.hide()
+        text = QVBoxLayout()
+        text.setSpacing(SPACE_XS)
+        text.addWidget(self.sentence)
+        text.addWidget(self.detail)
         self.problem = pill("", "")
         self.problem.hide()
-        row.addWidget(self.name)
-        row.addWidget(self.sentence, 1)
+        row.addWidget(self.name, 0, Qt.AlignmentFlag.AlignTop)
+        row.addLayout(text, 1)
         row.addWidget(self.problem, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addSpacing(SPACE_M + CHEVRON_BOX)  # A layout's spacing does not count beside a spacer.
-        for child in (self.name, self.sentence, self.problem):
+        for child in (self.name, self.sentence, self.detail, self.problem):
             child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.show_line(SectionLine(""))
 
@@ -104,11 +115,14 @@ class SectionLineButton(QAbstractButton):
         self.sentence.setText(breakable(line.text))
         self.problem.setText(line.problem)
         self.problem.setVisible(bool(line.problem))
+        self.detail.setText(line.detail)
+        self.detail.setVisible(bool(line.detail))
         tone = PILL_TONES.get(line.kind, "")
         if self.problem.property("tone") != tone:
             self.problem.setProperty("tone", tone)
             restyle(self.problem)
-        self.setAccessibleName(f"{self.title}: {line.text}" + (f". {line.problem}." if line.problem else ""))
+        self.setAccessibleName(f"{self.title}: {line.text}" + (f". {line.problem}." if line.problem else "")
+                               + (f" {line.detail}" if line.detail else ""))
 
     def set_turn(self, turn: float) -> None:
         turn = max(0., min(1., turn))
@@ -424,14 +438,13 @@ class PictureChip(QToolButton):
         self.setToolTip(tip)
         self.setCheckable(True)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.setIconSize(QSize(13, 13))
+        self.setIconSize(icon_size(ICON_STANDARD))
         self.setFixedHeight(CONTROL_HEIGHT)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggled.connect(self.mark)
         self.mark(False)
 
     def mark(self, checked: bool) -> None:
-        self.setIcon(themed_icon("check", color=current_palette().accent, size=13) if checked else QIcon())
+        self.setIcon(themed_icon("check", color=current_palette().accent, size=ICON_STANDARD) if checked else QIcon())
 
 
 class HoldChip(QFrame):

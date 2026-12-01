@@ -13,7 +13,7 @@ from tomography_session_browser.domain.markers import ImageMarker, MarkerType
 from tomography_session_browser.domain.identity import entity_key_text
 from tomography_session_browser.domain.models import BatchPosition, SearchTile
 from tomography_session_browser.services.navigation.exposures import markers_for_batch
-from tomography_session_browser.presentation.viewer_items import panel_title_for_items as _panel_title_for_items, title_for_item
+from tomography_session_browser.presentation.viewer_items import has_overlays, panel_title_for_items as _panel_title_for_items, title_for_item
 from tomography_session_browser.presentation.empty_states import viewer_empty_state
 from tomography_session_browser.presentation.viewer_entries import Entry, ItemEntry
 from tomography_session_browser.presentation.exposure_areas import ExposureArea, exposure_areas
@@ -122,6 +122,7 @@ class TabSelection:
         self.current_value = value
         self.selected_marker_id_override = None
         self.marker_selection_explicitly_cleared = False
+        self.view.parts.canvas_controls.offer_overlays(has_overlays(value))
 
     def exposure_areas(self, value: Any) -> list[ExposureArea]:
         """The item's exposure choices, ordered and labelled as on the canvas."""
@@ -205,7 +206,7 @@ class TabSelection:
         value = row.data(0, VIEWER_OBJECT_ROLE)
         same_object = entity_key_text(value) == state.object_key
 
-        if self.view.list.isVisible() or self.view.list.topLevelItemCount():
+        if self.list_on_screen() or self.view.list.topLevelItemCount():
             previous = self.view.list.blockSignals(True)
             try:
                 self.view.list.setCurrentItem(row)
@@ -234,7 +235,7 @@ class TabSelection:
         label_for: Callable[[Any], str],
         *,
         markers_for: Callable[[Any], list[ImageMarker]] | None = None,
-        item_status_for: Callable[[Any], ItemListStatus] | None = None,
+        item_status_for: Callable[[Any], ItemListStatus | None] | None = None,
         prepared_sources: dict[str, PreviewSources] | None = None,
         auto_load_preview: bool = True,
         restore_state: ViewerViewState | None = None,
@@ -255,7 +256,6 @@ class TabSelection:
         self.pending_view_state = None
         self.view.parts.list_pane.set_empty_state_override(None)
         self.view.parts.collection_filter.update(None)
-        self.view.parts.frame_scrubber.cancel_pending()
         self.view.list.blockSignals(True)
         self.view.list.setUpdatesEnabled(False)
         try:
@@ -277,16 +277,18 @@ class TabSelection:
             self.view.viewer.clear(empty_text)
             self.view.export_image_button.setEnabled(False)
             self.view.parts.canvas_controls.set_image_badge_wanted(False)
+            self.view.parts.canvas_controls.offer_overlays(True)
             self.view.scale_bar.setVisible(False)
             self.view.parts.list_pane.set_status_text("")
             self.view.parts.viewer_header.set_header_title(empty_text)
-            self.view.parts.viewer_header.set_header_chips([])
+            self.view.parts.viewer_header.set_header_fact(None)
             self.view.parts.viewer_header.update_navigation_actions(None)
             self.sync_exposure_chooser()
             panel_title = _panel_title_for_items(items)
             self.view.list_header.setText(panel_title)
             self.view.parts.list_pane.filter_bar.set_entity(panel_title)
-            self.view.parts.frame_scrubber.set_slice_state(1, 0, valid_stack=False)
+            self.view.parts.frame_scrubber.set_stack(1, readable=False)
+            self.view.parts.frame_scrubber.refresh()
             tree_items, object_rows = self.build_rows(items, label_for, entries)
             self.view.list.addTopLevelItems(tree_items)
             self.view.list.setProperty(
@@ -324,11 +326,12 @@ class TabSelection:
             self.view.list.blockSignals(False)
         self.view.parts.list_pane.sync_collapse()
         self.view.parts.list_pane.refresh_empty_state_panel()
-        if items and self.view.list.isVisible():
+        self.view.rows_replaced.emit()
+        if items and self.list_on_screen():
             # The list was refilled, and says so. The image needs nothing: it
             # dissolves into the new one (F5.4). Both used to fade through an
             # opacity effect over the whole viewer, image view included.
-            QTimer.singleShot(0, self.veil_refilled_list)
+            QTimer.singleShot(0, self.view.list, self.veil_refilled_list)
 
     def build_rows(
         self,
@@ -379,6 +382,20 @@ class TabSelection:
                 objects.append(row)
         return ordered, objects
 
+    def list_on_screen(self) -> bool:
+        """The shown tab's list shows, or will once its column switches (D1).
+
+        The list lives in the work area's column, which the tab-change slot
+        shows after the tab activates; the tab's own visibility and its
+        wanted list keep the meaning ``list.isVisible()`` had in the page.
+        """
+
+        return (
+            self.view.isVisible()
+            and self.view.list_wanted()
+            and self.view.list.isVisibleTo(self.view.list_slot)
+        )
+
     def veil_refilled_list(self) -> None:
         veil(
             self.view.list.viewport(),
@@ -418,7 +435,7 @@ class TabSelection:
         if self.arrival_replaces(initial):
             return
         value = initial.data(0, VIEWER_OBJECT_ROLE)
-        if self.view.list.isVisible():
+        if self.list_on_screen():
             previous = self.view.list.blockSignals(True)
             try:
                 self.view.list.setCurrentItem(initial)
@@ -617,7 +634,11 @@ class TabSelection:
             self.on_marker_selection_cleared()
 
     def marker_opened(self, marker: ImageMarker) -> None:
-        self.view.select_marker(marker.id)
+        # A pan-through overlay (a search-map tile on an Overview) is never
+        # selected by a click, so opening one keeps the selection as it was:
+        # Back used to return to the Overview with the opened tile lit.
+        if marker.marker_type not in self.view.viewer.parts.preview_interaction.pan_through_marker_types:
+            self.view.select_marker(marker.id)
         if self.on_marker_opened is not None:
             self.on_marker_opened(marker)
 

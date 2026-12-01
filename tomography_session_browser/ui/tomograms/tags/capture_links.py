@@ -102,7 +102,7 @@ class CaptureLinks:
 
         editable = self.owner.editable()
         menu = QMenu(self.owner.panel)
-        menu.addAction("Link captures…", lambda: self.picker(tag_id)).setEnabled(editable)
+        menu.addAction("Link captures", lambda: self.picker(tag_id)).setEnabled(editable)
         menu.addAction("Snapshot and link", lambda: self.snapshot(tag_id)).setEnabled(editable)
         menu.addSeparator()
         menu.addAction(f"Show linked captures\t{linked}", lambda: self.picker(tag_id, linked_only=True)).setEnabled(linked > 0)

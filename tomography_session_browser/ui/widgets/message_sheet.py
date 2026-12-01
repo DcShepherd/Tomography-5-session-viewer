@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame, QHBoxLa
 from shiboken6 import isValid
 
 from tomography_session_browser.domain.display_names import count_phrase
-from tomography_session_browser.presentation.design_tokens import SPACE_M, SPACE_S
+from tomography_session_browser.presentation.design_tokens import SPACE_M, SPACE_S, SPACE_XL
 from tomography_session_browser.presentation.messages import (
     ActionPrompt, ActionRole, Cancelled, ItemAccepted, ItemChoice, MessageAction,
     MessageContent, TextAccepted,
@@ -21,6 +21,9 @@ from tomography_session_browser.ui.widgets.link_button import link_button
 from tomography_session_browser.ui.widgets.section_header import SectionHeader
 
 Identity = TypeVar("Identity", bound=Hashable)
+
+#: The sheet's width, and the most height it takes before its text scrolls.
+SHEET_WIDTH, SHEET_MAX_HEIGHT = 560, 480
 
 
 class MessageSheet(QDialog, Generic[Identity]):
@@ -36,16 +39,20 @@ class MessageSheet(QDialog, Generic[Identity]):
         self.setAccessibleName(prompt.content.title)
         self.setAccessibleDescription(prompt.content.consequence)
         self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.resize(560, 360)
+        # The height follows the content when the sheet first shows (fit_height, polish batch 7, B9).
+        self.resize(SHEET_WIDTH, SHEET_MAX_HEIGHT)
         self.setMinimumWidth(360)
+        self._height_fitted = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE_M, SPACE_M, SPACE_M, SPACE_M)
+        layout.setContentsMargins(SPACE_XL, SPACE_XL, SPACE_XL, SPACE_XL)  # one dialog padding
         layout.setSpacing(SPACE_M)
-        scroll = QScrollArea(self)
+        scroll = self.scroll = QScrollArea(self)
+        scroll.setObjectName("messageSheetScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         layout.addWidget(scroll, 1)
         body = QWidget(scroll)
+        body.setObjectName("messageSheetBody")
         self.body = QVBoxLayout(body)
         self.body.setContentsMargins(0, 0, 0, 0)
         self.body.setSpacing(SPACE_S)
@@ -136,7 +143,26 @@ class MessageSheet(QDialog, Generic[Identity]):
             previous.window().activateWindow()
             previous.setFocus(Qt.FocusReason.OtherFocusReason)
 
+    def fit_height(self) -> None:
+        """As tall as the title, text, inputs and buttons need, up to ``SHEET_MAX_HEIGHT``; longer content scrolls.
+
+        A fixed 360 px left most of a short sheet empty (B9). Inputs join after construction, so this runs on show.
+        """
+
+        layout = self.layout()
+        margins = layout.contentsMargins()
+        body = self.scroll.widget()
+        width = max(self.width(), self.minimumWidth()) - margins.left() - margins.right()
+        content = body.heightForWidth(width) if body.hasHeightForWidth() else body.sizeHint().height()
+        others = sum(layout.itemAt(index).sizeHint().height() + layout.spacing()
+                     for index in range(layout.count()) if layout.itemAt(index).widget() is not self.scroll)
+        wanted = margins.top() + margins.bottom() + content + others
+        self.resize(self.width(), max(self.minimumSizeHint().height(), min(wanted, SHEET_MAX_HEIGHT)))
+
     def showEvent(self, event) -> None:  # noqa: N802
+        if not self._height_fitted:
+            self._height_fitted = True
+            self.fit_height()
         super().showEvent(event)
         announcement = QAccessibleAnnouncementEvent(self, self.prompt.content.title + ". " + self.prompt.content.consequence)
         announcement.setPoliteness(QAccessible.AnnouncementPoliteness.Polite)
@@ -181,7 +207,7 @@ def choose_item(parent: QWidget | None, content: MessageContent, choices: tuple[
     combo.setAccessibleName(label)
     for choice in choices:
         combo.addItem(choice.label)
-    combo.setPlaceholderText("Choose…")
+    combo.setPlaceholderText("Select")
     combo.setCurrentIndex(-1)
     sheet.buttons["accept"].setEnabled(False)
     combo.currentIndexChanged.connect(lambda index: sheet.buttons["accept"].setEnabled(index >= 0))

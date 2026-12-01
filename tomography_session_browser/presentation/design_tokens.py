@@ -22,23 +22,47 @@ MONO_FONT_NAME: Final[str] = "Cascadia Mono"
 SANS_FONT_FAMILY: Final[str] = f'"{SANS_FONT_NAME}"'
 MONO_FONT_FAMILY: Final[str] = f'"{MONO_FONT_NAME}"'
 
-# Corner radii. The chrome had drifted into ten values (3–15 px); these three
-# steps replace them:
-#   RADIUS_CONTROL: buttons, inputs, chips, menu items, list and tree rows;
-#   RADIUS_CARD:    cards, panels, menus, tooltips, floating viewer panels;
-#   RADIUS_POPOVER: large floating surfaces such as the loading card.
-# A menu uses the card radius on purpose: with 4 px of padding, its 4 px items
-# sit concentric inside its 8 px corner.
+# Corner radii: Material 3's shape scale (extra small 4, small 8, medium 12,
+# large 16), by role (plan R1, 28 November 2026). Each role names one step, so
+# a call site reads as intent; two roles on one step stay separate, so a later
+# change to one does not move the other.
+#   RADIUS_BADGE:   badges, tags, key caps, check indicators, chips inside a row,
+#                   and anything less than 20 px high;
+#   RADIUS_CONTROL: buttons, tool buttons, menu items, list and tree rows,
+#                   tooltips, segment highlights, compact toolbar fields;
+#   RADIUS_FIELD:   the list column's search and sort fields, segmented tracks;
+#   RADIUS_CARD:    cards, panels, menus, floating canvas controls and panels;
+#   RADIUS_PANEL:   large wells (the drop well, the empty-state card, the report
+#                   preview);
+#   RADIUS_POPOVER: large floating surfaces: the loading card, the start mark.
+#
+# Nesting: a shape at a container's edge takes the container's radius less the
+# inset (border plus padding or margin), and insets are chosen so the result is
+# a step. A menu (12) has 4 px of padding, so its items are 8; the segmented
+# track (12) has a 1 px border and 3 px margin, so its segments are 8.
 #
 # Pills are the one exception. Qt draws a *square* corner when the radius is
 # more than half the widget's height, so a pill's radius belongs to its own
 # height and stays just under half of it. Mark such a line ``/* pill */``; the
-# style-guide test rejects any other radius that is not one of these tokens.
-RADIUS_CONTROL: Final[int] = 4
-RADIUS_CARD: Final[int] = 8
-RADIUS_POPOVER: Final[int] = 12
-#: The radius scale; the style-guide tests hold every QSS radius to it.
-RADIUS_TOKENS: Final[tuple[int, ...]] = (RADIUS_CONTROL, RADIUS_CARD, RADIUS_POPOVER)
+# style-guide test rejects any other radius that is not a step, and a styled
+# window test rejects any radius more than half its widget's height.
+RADIUS_BADGE: Final[int] = 4
+RADIUS_CONTROL: Final[int] = 8
+RADIUS_FIELD: Final[int] = 12
+RADIUS_CARD: Final[int] = 12
+RADIUS_PANEL: Final[int] = 16
+RADIUS_POPOVER: Final[int] = 16
+#: Each role and its step.
+RADIUS_ROLES: Final[dict[str, int]] = {
+    "badge": RADIUS_BADGE,
+    "control": RADIUS_CONTROL,
+    "field": RADIUS_FIELD,
+    "card": RADIUS_CARD,
+    "panel": RADIUS_PANEL,
+    "popover": RADIUS_POPOVER,
+}
+#: The radius scale: the steps the roles use. The style-guide tests hold every QSS radius to it.
+RADIUS_TOKENS: Final[tuple[int, ...]] = tuple(sorted(set(RADIUS_ROLES.values())))
 
 # Spacing on a 4 px grid. The chrome had 23 margin tuples and 13 spacing
 # values; layouts adopt these as each surface is migrated (plan F2).
@@ -58,6 +82,50 @@ SPACE_XL: Final[int] = 24
 SPACE_XXL: Final[int] = 32
 #: The spacing scale; the style-guide tests hold every layout literal to it.
 SPACE_SCALE: Final[tuple[int, ...]] = (SPACE_XS, SPACE_S, SPACE_M, SPACE_L, SPACE_XL, SPACE_XXL)
+
+# Icon sizes (polish plan, Q-DL-3 B, 1 December 2026). Every ``setIconSize``
+# names one of these; a guard test lists the calls not yet moved.
+#   ICON_INFO:     information marks beside text;
+#   ICON_STANDARD: icons in buttons, rows and menus;
+#   ICON_TOOLBAR:  the main toolbar;
+#   ICON_LARGE:    large single icons.
+ICON_INFO: Final[int] = 12
+ICON_STANDARD: Final[int] = 16
+ICON_TOOLBAR: Final[int] = 20
+ICON_LARGE: Final[int] = 24
+#: The icon scale; the guard test holds every ``setIconSize`` to it.
+ICON_SCALE: Final[tuple[int, ...]] = (ICON_INFO, ICON_STANDARD, ICON_TOOLBAR, ICON_LARGE)
+
+# Control heights (Q-DL-7). Buttons, segments, combo boxes and menus are
+# ``CONTROL_HEIGHT``; text fields ``FIELD_HEIGHT``. A click target is at least
+# ``TARGET_MIN`` square, and ``CONTROL_HEIGHT`` square as standard.
+CONTROL_HEIGHT: Final[int] = 28
+FIELD_HEIGHT: Final[int] = 32
+TARGET_MIN: Final[int] = 24
+#: The height set; the guard test holds every stylesheet ``min-height`` to it.
+HEIGHT_SCALE: Final[tuple[int, ...]] = (TARGET_MIN, CONTROL_HEIGHT, FIELD_HEIGHT)
+
+# Keyboard focus ring (Q-DL-6 candidate 2): a ring ``FOCUS_RING_WIDTH`` wide,
+# ``FOCUS_RING_GAP`` outside the control, on keyboard focus only. Its colour
+# is the palette's ``focus_ring`` slot; it must reach 3:1 on every surface it
+# meets.
+FOCUS_RING_WIDTH: Final[int] = 2
+FOCUS_RING_GAP: Final[int] = 2
+
+#: The list heading's top inset (list column D1, L1b). Off the scale: it is
+#: the reviewed layout's 10 px, now one named value that every list uses.
+LIST_HEADING_TOP: Final[int] = 10
+#: The page inset (Q5): every page and the tab bar use ``SPACE_S``, or
+#: ``SPACE_XS`` while the work area is shorter than this.
+COMPACT_WORK_AREA_HEIGHT_PX: Final[int] = 640
+#: The one list column (list column D1): its width until the user drags it
+#: (Q1, one width for every tab), and its one explicit minimum.
+LIST_COLUMN_WIDTH_PX: Final[int] = 300
+LIST_COLUMN_MIN_WIDTH_PX: Final[int] = 216
+
+#: The Context panel's label column (D9 V3.3, J16): one width on every page,
+#: so values start at the same x on every visit. A longer label wraps.
+CONTEXT_LABEL_COLUMN_WIDTH: Final[int] = 112
 
 # Type scale in points. Thirteen sizes (8–26 pt) had accumulated; these six
 # steps replace them. Body text is the application font.
@@ -125,7 +193,14 @@ class ThemePalette:
     link_text: str
     link_text_hover: str
     selection: str
+    # A selected row under the pointer: one step from ``selection`` (polish
+    # batch 4, F2), lighter in the dark theme and deeper in the light one.
+    selection_hover: str
     selection_text: str
+    # The keyboard focus ring (Q-DL-6 candidate 2), at least 3:1 on every
+    # surface it meets. Canvas chrome uses the dark palette, so its ring is
+    # the dark value in both themes.
+    focus_ring: str
     selection_marker: str
     control_border: str
     scroll_thumb: str
@@ -193,7 +268,9 @@ DARK_PALETTE: Final[ThemePalette] = ThemePalette(
     link_text="#6fb3a8",
     link_text_hover="#8fc6bd",
     selection="#223c44",
+    selection_hover="#2a4851",
     selection_text="#f0f3f7",
+    focus_ring="#6fb3a8",
     selection_marker="#6fb3a8",
     control_border="#5c6c7e",
     scroll_thumb="#657386",
@@ -267,8 +344,13 @@ LIGHT_PALETTE: Final[ThemePalette] = ThemePalette(
     primary_text="#f0f3f7",
     link_text="#3f7a72",
     link_text_hover="#295450",
-    selection="#cee3db",
+    # 1.33:1 against the panel and 1.46:1 against a hovered row, so the
+    # selected list row is findable without an accent bar (D9 V3.4; was
+    # #cee3db at 1.15:1).
+    selection="#b8d6cb",
+    selection_hover="#a9cdc0",
     selection_text="#0f1620",
+    focus_ring="#33665f",
     selection_marker="#3f7a72",
     control_border="#8793a1",
     scroll_thumb="#8d98a4",
@@ -337,8 +419,9 @@ TOMOGRAM_PLANE_COLOURS: Final[dict[str, str]] = {"XY": "#5aa2ff", "XZ": "#c38cff
 
 
 # Status tones, as the palette slot each one is drawn in. The viewer list's
-# badges paint them; the header status chip gets them from the stylesheet
-# through its ``tone`` property, so a theme switch recolours it. It used to
+# badges paint them; the status pill (Context and the one-row selector) gets
+# them from the stylesheet through its ``tone`` property, so a theme switch
+# recolours it. It used to
 # carry the colours in its own inline style, which kept the old palette: after
 # switching to light, "Acquired" and "Failed" were white on a pale fill.
 STATUS_TONE_COLOURS: Final[dict[str, str]] = {

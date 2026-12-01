@@ -31,7 +31,11 @@ class BranchReveal(QWidget):
         *,
         opening: bool,
         spec: SpringSpec | None = None,
+        start: float | None = None,
+        velocity: float = 0.0,
     ) -> None:
+        """``start`` and ``velocity`` continue a reversed reveal from where its
+        rows were painted; by default it starts closed or open."""
         super().__init__(viewport)
         self.setObjectName("branchReveal")
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -41,7 +45,7 @@ class BranchReveal(QWidget):
         self._opened = opened
         self._closed = closed
         self._extent = float(max(0, min(extent, self.height())))
-        start = 0.0 if opening else self._extent
+        start = (0.0 if opening else self._extent) if start is None else max(0.0, min(start, self._extent))
         self._shown = start
         self._offset = Spring(
             start,
@@ -55,6 +59,7 @@ class BranchReveal(QWidget):
         self.destroyed.connect(
             lambda *_args, spring=self._offset: spring.reset(spring.value) if spring.is_animating else None
         )
+        self._offset.velocity = velocity
         self.show()
         self.raise_()
         self._offset.set_target(self._extent if opening else 0.0)
@@ -66,6 +71,14 @@ class BranchReveal(QWidget):
         """How far the following rows sit below the toggled row."""
 
         return self._offset.value
+
+    @property
+    def velocity(self) -> float:
+        return self._offset.velocity
+
+    @property
+    def moving(self) -> bool:
+        return self._offset.is_animating
 
     def dismiss(self) -> None:
         self._offset.reset(self._offset.value)

@@ -6,8 +6,9 @@ from pathlib import Path
 
 from tomography_session_browser.domain.alignment import AlignmentOffer, RecordedAlignment
 from tomography_session_browser.domain.denoising import DenoisingInput
-from tomography_session_browser.domain.folder_type import TypeFoundBy
+from tomography_session_browser.domain.folder_type import TypeFoundBy, WarpDenoised
 from tomography_session_browser.domain.models import MrcMetadata
+from tomography_session_browser.domain.project_stack import ProjectStack
 from tomography_session_browser.domain.recorded_metrics import ProcessingEvidence
 from tomography_session_browser.domain.acquisition import AcquisitionEvidence
 
@@ -95,8 +96,13 @@ class ProcessingSource:
     job_root: Path | None = None
     #: What an alignment job (``pipeline="Alignment"``, no tomograms) offers, one per series folder.
     alignments: tuple[AlignmentOffer, ...] = ()
+    #: The tilt stacks that the project holds. They are never session entities or tomogram evidence.
+    stacks: tuple[ProjectStack, ...] = ()
     #: How the app found that the folder holds tomograms, when no record says it.
     found_by: TypeFoundBy | None = None
+    #: The denoised folder the user selected, when two folders of a Warp project hold
+    #: denoised tomograms (Warp format review D3); None otherwise. Context shows it.
+    denoised_folder: WarpDenoised | None = None
 
     @property
     def display_pipeline(self) -> str:

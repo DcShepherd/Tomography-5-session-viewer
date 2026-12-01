@@ -113,7 +113,7 @@ class CaptureHistoryDialog(QDialog):
         controls = (QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel) if self.selecting else QDialogButtonBox.StandardButton.Close
         self.buttons = QDialogButtonBox(controls, self)
         if self.selecting:
-            self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("Export PDF…")
+            self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("Export PDF")
             self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
@@ -450,11 +450,11 @@ class CaptureHistoryDialog(QDialog):
             self.preview.style().unpolish(self.preview)
             self.preview.style().polish(self.preview)
         reason = ("The review scope changed. Close and reopen contact-sheet selection." if self.invalidated else
-                  "Capture history is loading." if self.loader and self.loader.loading else
-                  "No captures are available on this page." if not self.requests else "")
+                  "Capture history is loading" if self.loader and self.loader.loading else
+                  "No captures are available on this page" if not self.requests else "")
         self.select_all_button.setToolTip(reason or "Select all captures on this page")
         self.select_all_button.setEnabled(not reason)
-        self.clear_button.setToolTip("Clear the selection across all pages" if count else "No captures are selected.")
+        self.clear_button.setToolTip("Clear the selection across all pages" if count else "No captures are selected")
         self.clear_button.setEnabled(bool(count))
         try:
             self.selected_scope()

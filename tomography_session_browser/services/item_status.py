@@ -7,7 +7,10 @@ from typing import Any, Iterable
 
 from tomography_session_browser.services.tilt_series_validation import validation_for
 from tomography_session_browser.domain.coerce import int_or_zero
-from tomography_session_browser.domain.display_names import count_phrase as _count_phrase, format_search_tile_display_name
+from tomography_session_browser.domain.display_names import (
+    NOT_RECORDED,
+    count_phrase as _count_phrase, format_search_tile_display_name, names_text,
+)
 from tomography_session_browser.domain.identity import canonical_entity_key, dedupe_entities, entity_id_key
 from tomography_session_browser.domain.models import Atlas, BatchPosition, Overview, Sample, SearchMap, SearchTile, TiltSeries
 from tomography_session_browser.domain.status import RowStatus, ValidationStatus, parse_recorded_status
@@ -259,8 +262,7 @@ def _shared_tile_names(search_tiles: Iterable[SearchTile]) -> dict[int, tuple[st
 def _same_tile_note(names: tuple[str, ...]) -> str:
     """"same tile as olive_1_5", naming at most three rows."""
 
-    shown = ", ".join(names[:3])
-    return f"same tile as {shown}" + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    return f"same tile as {names_text(names)}"
 
 
 def item_list_status(value: Any, context: ItemStatusContext | None) -> ItemListStatus:
@@ -385,8 +387,12 @@ def _search_map_status(search_map: SearchMap, context: ItemStatusContext) -> Ite
     if planned:
         status = _status_from_counts(counts, planned=planned)
         progress = f"{counts.complete}/{planned} tilt series"
-    else:
+    elif linked_batches:
         status = RowStatus.DONE if tile_count else RowStatus.MISSING
+        progress = "0 planned tilt series"
+    else:
+        # As an Overview without search maps: a ring, not a Complete disc.
+        status = RowStatus.NO_ACQUISITIONS if tile_count else RowStatus.MISSING
         progress = "0 planned tilt series"
 
     if tile_planned > 0 and tile_acquired < tile_planned:
@@ -400,17 +406,22 @@ def _search_map_status(search_map: SearchMap, context: ItemStatusContext) -> Ite
         else _count_phrase(tile_count, "tile")
     )
     parts = [tile_text] if tile_planned > 0 and tile_acquired < tile_planned else []
+    # The row says the tilt series progress; the batch-position count is the
+    # tooltip's and Context's ("Linked targets"), J15.
+    batches = _count_phrase(len(linked_batches), "batch position") if linked_batches else ""
     if linked_batches:
-        parts += [_count_phrase(len(linked_batches), "batch position"), progress]
+        parts.append(progress)
     else:
         parts.append("no acquisitions")
     if counts.failed:
         parts.append(f"{counts.failed} failed")
     if counts.incomplete:
         parts.append(f"{counts.incomplete} incomplete")
+    shown = parts if tile_text in parts else [tile_text, *parts]
+    position = shown.index(tile_text) + 1
     tooltip = _join_tooltip(
         search_map.name,
-        parts if tile_text in parts else [tile_text, *parts],
+        [*shown[:position], batches, *shown[position:]] if batches else shown,
         status=status,
     )
     return ItemListStatus(
@@ -460,8 +471,8 @@ def _search_tile_status(search_tile: SearchTile, context: ItemStatusContext) -> 
     tooltip_lines = [
         search_tile.name,
         f"Status: {display_status_label(status)}",
-        f"Search map: {search_tile.search_map_name or 'unknown'}",
-        f"Batch position: {search_tile.batch_position_name or 'unknown'}",
+        f"Search map: {search_tile.search_map_name or NOT_RECORDED}",
+        f"Batch position: {search_tile.batch_position_name or NOT_RECORDED}",
         f"Linked tilt series: {len(search_tile.linked_tilt_series_ids)}",
     ]
     if shared:
@@ -602,6 +613,7 @@ def _status_from_counts(counts: _StatusCounts, *, planned: int) -> RowStatus:
 def _combine_status(left: RowStatus, right: RowStatus) -> RowStatus:
     order = {
         RowStatus.DONE: 0,
+        RowStatus.NO_ACQUISITIONS: 0,
         RowStatus.UNKNOWN: 1,
         RowStatus.PENDING: 2,
         RowStatus.MISSING: 2,

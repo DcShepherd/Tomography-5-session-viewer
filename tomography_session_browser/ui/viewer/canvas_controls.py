@@ -2,14 +2,17 @@
 from __future__ import annotations
 import math
 from pathlib import Path
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton, QVBoxLayout, QWidget
 from tomography_session_browser.ui.widgets.empty_state_panel import EmptyStatePanel
 from tomography_session_browser.ui.widgets.canvas_shell import CanvasShell
 from tomography_session_browser.ui.motion import live_section_reveal, settle_layouts
+from tomography_session_browser.parsers.mrc_parser import is_mrc_stack_path
 from tomography_session_browser.services.pixel_size import scale_bar_pixel_size
 from tomography_session_browser.ui.icons import themed_icon
+from tomography_session_browser.ui.shortcut_text import with_key
+from tomography_session_browser.ui.shell.tab_order import TAB_GROUP, step_in_group
 from tomography_session_browser.presentation.design_tokens import CANVAS_CHROME, SPACE_M, SPACE_S, SPACE_XS
 import logging
 LOGGER = logging.getLogger("tomography_session_browser.ui.image_viewer")
@@ -20,6 +23,8 @@ from tomography_session_browser.ui.viewer.constants import BUTTON_ZOOM_STEP, FLO
 from tomography_session_browser.ui.viewer.preview_image import source_image_size_for_item
 from tomography_session_browser.ui.viewer.scale_bar import ScaleBarWidget, format_pixel_size_label, format_scale_length_label, nice_scale_length_meters
 from typing import TYPE_CHECKING
+from tomography_session_browser.presentation.design_tokens import ICON_STANDARD
+from tomography_session_browser.ui.icons import icon_size
 if TYPE_CHECKING:
     from tomography_session_browser.ui.viewer.mrc_loading import PreviewLoader
     from tomography_session_browser.ui.viewer.tab_selection import TabSelection
@@ -55,14 +60,23 @@ class CanvasControls:
         viewer_panel = QWidget(self.view)
         viewer_layout = QVBoxLayout(viewer_panel)
         viewer_layout.setContentsMargins(0, 0, 0, 0)
-        viewer_layout.setSpacing(6)
-        viewer_shell = CanvasShell(viewer_panel)
+        # The rounded frame, and in it the stage: the image and everything that
+        # floats over it. A band joined to the image is the frame's, beside the
+        # stage, so it moves nothing that is placed from the stage's edges.
+        canvas_frame = CanvasShell(viewer_panel)
+        self.view.canvas_frame = canvas_frame
+        canvas_frame_layout = QVBoxLayout(canvas_frame)
+        canvas_frame_layout.setContentsMargins(0, 0, 0, 0)
+        canvas_frame_layout.setSpacing(0)
+        viewer_shell = QWidget(canvas_frame)
+        viewer_shell.setObjectName("viewerStage")
         self.view.viewer_shell = viewer_shell
+        canvas_frame_layout.addWidget(viewer_shell, stretch=1)
         viewer_shell_layout = QGridLayout(viewer_shell)
         viewer_shell_layout.setContentsMargins(0, 0, 0, 0)
         viewer_shell_layout.setSpacing(0)
         viewer_shell_layout.addWidget(self.view.viewer, 0, 0)
-        viewer_shell.set_focus_source(self.view.viewer)
+        canvas_frame.set_focus_source(self.view.viewer)
 
         # Stacked over the canvas so an empty list explains itself with a real
         # panel rather than a bare line of text on a black rectangle. Hidden
@@ -128,9 +142,10 @@ class CanvasControls:
         self.view.fit_button.setObjectName("viewerZoomButton")
         self.view.fit_button.setFixedSize(FLOATING_CONTROL_SIZE_PX, FLOATING_CONTROL_SIZE_PX)
         zoom_layout.addWidget(self.view.fit_button, alignment=Qt.AlignmentFlag.AlignHCenter)
-        # The two bottom anchors follow the rendered image's edge, which moves
-        # on every zoom step of a letterboxed image. They are sized by their
-        # content and *moved* by ``_place_bottom_anchors`` rather than laid
+        # The scale bar follows the rendered image's edge, which moves on
+        # every zoom step of a letterboxed image; the zoom stack sits in the
+        # canvas corner (N3 A). Both are sized by their content and *moved*
+        # by ``place_bottom_anchors`` rather than laid
         # out in the shell's grid with changing margins: a margin change
         # re-laid out the whole window, and squeezed the zoom stack for a frame
         # while its anchor caught up (plan F5.1).
@@ -141,6 +156,7 @@ class CanvasControls:
         zoom_anchor_layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
         zoom_anchor_layout.addWidget(zoom_panel)
         self.zoom_anchor = zoom_anchor
+        self.install_zoom_stack_keys(zoom_panel)
         scale_bar_anchor = QWidget(viewer_shell)
         scale_bar_anchor.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents,
@@ -158,7 +174,7 @@ class CanvasControls:
         scale_bar_anchor_layout.addWidget(self.view.scale_bar)
         self.scale_bar_anchor = scale_bar_anchor
         if atlas_lod:
-            # The colour key sits at the bottom centre (``place_bottom_anchors``).
+            # The colour key sits between the scale bar and the zoom stack (``place_bottom_anchors``).
             self.view.parts.colour_by.key.setParent(viewer_shell)
         for watched in (viewer_shell, zoom_anchor, scale_bar_anchor):
             watched.installEventFilter(self.view)
@@ -178,18 +194,30 @@ class CanvasControls:
             0,
             alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft,
         )
-        viewer_layout.addWidget(viewer_shell, stretch=1)
+        viewer_layout.addWidget(canvas_frame, stretch=1)
         if show_tilt_controls:
-            # One row (harmonisation A3): the readout beside the scrubber it
-            # describes, rather than a boxed line above it.
-            frame_row = QHBoxLayout()
-            frame_row.setContentsMargins(0, 0, 0, 0)
-            frame_row.setSpacing(SPACE_M)
-            frame_row.addWidget(self.view.frame_label)
-            frame_row.addWidget(self.view.slice_slider, stretch=1)
-            viewer_layout.addLayout(frame_row)
+            canvas_frame_layout.addWidget(self.view.parts.frame_scrubber.create_band(viewer_shell, canvas_frame))
+            # The frame's edge shows the image's focus; the image's own border would be a line above the band.
+            self.view.viewer.setProperty("banded", True)
+            # Where the band's top is between two device pixels, what is behind it shows.
+            canvas_frame.setProperty("banded", True)
+            canvas_frame.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         return viewer_panel
+
+    def install_zoom_stack_keys(self, panel: QWidget) -> None:
+        """The zoom stack is one Tab stop; Up and Down move inside it (polish batch 10, J1)."""
+
+        members = (self.view.export_image_button, self.view.zoom_in_button, self.view.zoom_out_button, self.view.fit_button)
+        panel.setAccessibleName("Zoom controls")
+        for member in members:
+            member.setProperty(TAB_GROUP, "zoomStack")
+        for key, forward, text in ((Qt.Key.Key_Up, False, "Previous zoom control"), (Qt.Key.Key_Down, True, "Next zoom control")):
+            shortcut = QShortcut(QKeySequence(key), panel)
+            shortcut.setProperty("helpBindingId", f"image.zoom-stack.{'next' if forward else 'previous'}")
+            shortcut.setWhatsThis(text)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(lambda forward=forward: step_in_group(members, forward))
 
     def connect_controls(self) -> None:
         self.view.zoom_in_button.clicked.connect(lambda: self.view.viewer.ease_zoom_by(BUTTON_ZOOM_STEP))
@@ -264,7 +292,7 @@ class CanvasControls:
         self.view.zoom_out_button.setToolTip("Zoom out")
         self.view.fit_button.setToolTip("Fit preview to the available space")
         self.view.export_image_button.setToolTip(
-            "Export the current image view as a high-quality PNG (Ctrl+S)"
+            with_key("Export the current image view as a high-quality PNG", QKeySequence.StandardKey.Save)
         )
         self.view.zoom_in_button.setAccessibleName("Zoom in")
         self.view.zoom_out_button.setAccessibleName("Zoom out")
@@ -273,7 +301,7 @@ class CanvasControls:
         self.view.overlay_button.setAccessibleName("Overlay controls")
         for button in (self.view.zoom_in_button, self.view.zoom_out_button, self.view.fit_button, self.view.overlay_button):
             button.setObjectName("viewerToolButton")
-            button.setIconSize(QSize(16, 16))
+            button.setIconSize(icon_size(ICON_STANDARD))
         for button in (self.view.zoom_in_button, self.view.zoom_out_button):
             button.setObjectName("viewerZoomButton")
             button.setFixedSize(FLOATING_CONTROL_SIZE_PX, FLOATING_CONTROL_SIZE_PX)
@@ -283,7 +311,8 @@ class CanvasControls:
         self.view.overlay_button.setFixedHeight(FLOATING_CONTROL_SIZE_PX)
         self.view.image_badge.setFixedHeight(FLOATING_CONTROL_SIZE_PX)
         # Exceptions only: hidden until a fallback, an unreadable MRC or a
-        # warning has something to say (``ListPane.set_status_text``).
+        # warning has something to say (``ListPane.set_status_text``). It is
+        # the tab's last line; a tilt series has it in the band.
         self.view.status = QLabel("", self.view)
         self.view.status.setObjectName("viewerStatus")
         self.view.status.setWordWrap(True)
@@ -302,7 +331,7 @@ class CanvasControls:
         colour = CANVAS_CHROME.icon
         self.view.overlay_button.setIcon(themed_icon("layers", color=colour, size=16))
         self.view.export_image_button.setIcon(themed_icon("download", color=colour, size=16))
-        self.view.fit_button.setIcon(themed_icon("maximize", color=colour, size=16))
+        self.view.fit_button.setIcon(themed_icon("fit", color=colour, size=16))
         self.view.zoom_in_button.setIcon(themed_icon("zoom-in", color=colour, size=16))
         self.view.zoom_out_button.setIcon(themed_icon("zoom-out", color=colour, size=16))
 
@@ -323,9 +352,9 @@ class CanvasControls:
             for row in self.view.parts.list_pane.rows.object_rows():
                 row.setIcon(0, themed_icon(self.entity_icon, size=16))
         for key, button in self.view.parts.viewer_header.navigation_buttons.items():
-            button.setIcon(themed_icon(self.view.parts.viewer_header.navigation_icon_names.get(key, "arrow-right"), size=14))
+            button.setIcon(themed_icon(self.view.parts.viewer_header.navigation_icon_names.get(key, "arrow-right"), size=ICON_STANDARD))
         # The menu holds jumps both ways, so its own button keeps the plain arrow.
-        self.view.parts.viewer_header.navigation_menu_button.setIcon(themed_icon("arrow-right", size=14))
+        self.view.parts.viewer_header.navigation_menu_button.setIcon(themed_icon("arrow-right", size=ICON_STANDARD))
         if self.view.isVisible():
             self.recolour_canvas()
         else:
@@ -345,45 +374,48 @@ class CanvasControls:
         self.scale_bar_enabled = self.view.scale_bar_checkbox.isChecked()
         self.update_scale_bar()
 
-    def floating_control_insets(self) -> tuple[int, int, int]:
-        """Return ``(left, right, bottom)`` margins for the overlaid controls.
+    def scale_bar_insets(self) -> tuple[int, int]:
+        """Return the scale bar's ``(left, bottom)`` margins in the canvas.
 
-        Both bottom-corner overlays are positioned from the *rendered image*
-        rather than the canvas: on a letterboxed image the canvas corner sits
-        in the empty band below the data, which made the scale bar read as
-        detached from what it measures.
-
-        Crucially the bottom inset is shared, so the scale bar and the zoom
-        stack always sit on one baseline. Anchoring only the scale bar to the
-        image (as the first version of this did) left the two overlays
-        stepped apart whenever the image did not fill the canvas.
+        The scale bar is placed from the *rendered image*, not the canvas: on
+        a letterboxed image the canvas corner sits in the empty band below
+        the data, and a bar there read as detached from what it measures.
+        The atlas colour key shares this baseline: it also describes the
+        image. The zoom stack does not (``zoom_stack_insets``).
         """
 
         left = FLOATING_CONTROL_INSET_PX
-        right = FLOATING_CONTROL_INSET_PX
         bottom = FLOATING_CONTROL_BOTTOM_INSET_PX
         image_rect = self.view.viewer.rendered_image_rect()
         if image_rect is None:
-            return left, right, bottom
+            return left, bottom
 
-        # The anchors and the viewport all span the viewer shell, so the
+        # The anchors and the viewport all span the stage, so the
         # image rect's viewport-local offsets are the margins we want.
         # (Mapping through ``mapTo`` here double-counted the viewport origin
         # and pushed the bar into the middle of the image.)
         viewport = self.view.viewer.viewport().rect()
         left = max(FLOATING_CONTROL_INSET_PX, image_rect.left() + FLOATING_CONTROL_INSET_PX)
-        right = max(
-            FLOATING_CONTROL_INSET_PX,
-            (viewport.right() - image_rect.right()) + FLOATING_CONTROL_INSET_PX,
-        )
         bottom = max(
             FLOATING_CONTROL_BOTTOM_INSET_PX,
             (viewport.bottom() - image_rect.bottom()) + FLOATING_CONTROL_BOTTOM_INSET_PX,
         )
-        return left, right, bottom
+        return left, bottom
+
+    @staticmethod
+    def zoom_stack_insets() -> tuple[int, int]:
+        """Return the zoom stack's ``(right, bottom)`` margins in the canvas.
+
+        Fixed, from the canvas's own edges (owner decision N3 A, 1 December
+        2026): the stack is a canvas control, in line with Overlays above it,
+        so it no longer moves with a letterboxed or pillarboxed image. The
+        Overlays panel's room below it is then fixed for a canvas size.
+        """
+
+        return FLOATING_CONTROL_INSET_PX, FLOATING_CONTROL_BOTTOM_INSET_PX
 
     def reposition_floating_controls(self) -> None:
-        """Keep the scale bar and the zoom stack on a common baseline."""
+        """Keep the scale bar on the image and the zoom stack on the canvas."""
 
         # Runs after every viewer resize and zoom change, which is also when
         # the top corners may start or stop colliding.
@@ -391,11 +423,11 @@ class CanvasControls:
         self.place_bottom_anchors()
 
     def place_bottom_anchors(self) -> None:
-        """Put the scale bar and the zoom stack on one baseline over the image.
+        """Put the scale bar on the image's bottom and the zoom stack in the canvas corner.
 
-        Both use the same bottom inset from ``_floating_control_insets``, so
-        whatever the image geometry they sit on the same line. A move touches
-        no layout, so a zoom step re-lays out nothing.
+        Two baselines (N3 A): the scale bar from ``scale_bar_insets``, the
+        stack from ``zoom_stack_insets``. A move touches no layout, so a zoom
+        step re-lays out nothing.
         """
 
         shell = getattr(self.view, "viewer_shell", None)
@@ -403,15 +435,17 @@ class CanvasControls:
         zoom_anchor = getattr(self, "zoom_anchor", None)
         if shell is None or scale_anchor is None or zoom_anchor is None:
             return
-        left, right, bottom = self.floating_control_insets()
-        baseline = shell.height() - bottom
+        left, scale_bottom = self.scale_bar_insets()
+        baseline = shell.height() - scale_bottom
         scale_anchor.move(left, baseline - scale_anchor.height())
-        # The open Overlays panel ends above the zoom stack; a zoom or resize
-        # moves the stack's top, so bound the panel again first.
+        # The open Overlays panel ends above the zoom stack; a resize moves
+        # the stack's top, so bound the panel again first.
         self.view.parts.overlay_panel.fit_to_room()
+        right, zoom_bottom = self.zoom_stack_insets()
+        zoom_top = shell.height() - zoom_bottom - zoom_anchor.height()
         zoom_left = shell.width() - right - zoom_anchor.width()
-        zoom_x = self.clear_of_open_panel(zoom_left, zoom_anchor, baseline - zoom_anchor.height())
-        zoom_anchor.move(zoom_x, baseline - zoom_anchor.height())
+        zoom_x = self.clear_of_open_panel(zoom_left, zoom_anchor, zoom_top)
+        zoom_anchor.move(zoom_x, zoom_top)
         if self.view.parts.colour_by.atlas_lod:
             # Between the scale bar (and the card above it) and the zoom stack.
             # Judged against the open card, so opening or closing the card
@@ -434,7 +468,7 @@ class CanvasControls:
         zoom_anchor = getattr(self, "zoom_anchor", None)
         if shell is None or zoom_anchor is None:
             return None
-        return shell.height() - self.floating_control_insets()[2] - zoom_anchor.height()
+        return shell.height() - self.zoom_stack_insets()[1] - zoom_anchor.height()
 
     def clear_of_open_panel(self, zoom_left: int, zoom_anchor: QWidget, stack_top: int) -> int:
         """Where the zoom stack's left edge goes: beside the Overlays panel only when that panel reaches it.
@@ -457,7 +491,7 @@ class CanvasControls:
             self.view.zoom_label.setText(f"{max(1, round(zoom * 100))}%")
         self.update_scale_bar()
         self.reposition_floating_controls()
-        if self.loader.current_path is None or self.loader.current_path.suffix.lower() != ".mrc":
+        if self.loader.current_path is None or not is_mrc_stack_path(self.loader.current_path):
             return
         source_max = self.known_mrc_source_max_for_path(self.loader.current_path)
         if source_max <= 0:
@@ -491,7 +525,7 @@ class CanvasControls:
         if self.loader.displayed_path is None or self.selection.current_value is None or not self.view.viewer.has_image():
             self.set_image_badge_wanted(False)
             return
-        kind = "MRC" if self.loader.displayed_path.suffix.lower() == ".mrc" else self.loader.displayed_path.suffix.lstrip(".").upper() or "Image"
+        kind = self.loader.displayed_path.suffix.lstrip(".").upper() or "Image"
         pixel_size = scale_bar_pixel_size(self.selection.current_value, self.loader.displayed_path)
         pixel_text = f" · {format_pixel_size_label(pixel_size)}/px" if pixel_size is not None else ""
         self.view.image_badge.setText(f"{kind}{pixel_text}")
@@ -500,6 +534,14 @@ class CanvasControls:
 
     def set_image_badge_wanted(self, wanted: bool) -> None:
         self.image_badge_wanted = wanted
+        self.fit_top_floating_controls()
+
+    def offer_overlays(self, offered: bool) -> None:
+        """Show the Overlays button, or close its panel and hide both."""
+
+        if not offered:
+            self.view.overlay_button.setChecked(False)
+        self.view.overlay_button.setVisible(offered)
         self.fit_top_floating_controls()
 
     def fit_top_floating_controls(self) -> None:
@@ -528,7 +570,7 @@ class CanvasControls:
         # The badge makes room for the width Overlays heads for, not the one
         # it has part-way through a growth.
         target = self.overlay_button_target_width() if button.isChecked() else self.overlay_button_full_width
-        button_width = FLOATING_CONTROL_SIZE_PX if compact else target
+        button_width = 0 if button.isHidden() else FLOATING_CONTROL_SIZE_PX if compact else target
         badge.setVisible(wanted and badge_width + button_width <= available)
 
     def button_text(self) -> str:

@@ -1,6 +1,7 @@
 """The Atlas colour key: what the marker colours mean in a value mode (batch 4).
 
-It sits at the bottom centre of the canvas (``CanvasControls.place_bottom_anchors``)
+It sits between the scale bar and the zoom stack, on the scale bar's baseline
+(``CanvasControls.place_bottom_anchors``),
 on the canvas chrome, while the Positions card shows and a value mode is set;
 Clean image hides it, and an image export draws it where it is. It shows:
 

@@ -11,7 +11,7 @@ TEMPLATE = """\
    row, the item shown in its place. An unavailable jump keeps its place,
    dashed and muted; the context header says why. */
 QPushButton#viewerNavButton {{
-    min-height: 24px;
+    min-height: {control_inner}px;
     padding: 0 10px;
     font-weight: 500;
 }}
@@ -59,7 +59,7 @@ QTreeWidget#reportScopeTree::indicator {{
     width: 14px;
     height: 14px;
     border: 1px solid {border_strong};
-    border-radius: {radius_control}px;
+    border-radius: {radius_badge}px;
     background: {surface};
 }}
 
@@ -146,12 +146,13 @@ QTreeWidget::item:hover {{
     background: {surface_alt};
 }}
 
-/* The selection fill alone is a very low-contrast cue in both palettes
-   (~1.2:1 against the panel). An accent marker carries the real signal at
-   >=3:1, but it cannot live here: ``::item`` rules apply per column, so a
-   ``border-left`` paints one arc per column instead of one bar per row.
-   ``ui.list_decorations.paint_selection_marker`` draws it from the item
-   delegates, which can see the column index. */
+/* The selection fill is at least 1.3:1 against the panel in both palettes,
+   which marks the selected row of the viewer and Tomograms lists and the
+   project tree on its own (D9 V3.4, N1). The project tree's cross-view
+   highlight adds a strong leading bar, which cannot live here: ``::item``
+   rules apply per column, so a ``border-left`` paints one arc per column.
+   ``ui.list_decorations.paint_selection_marker`` draws it from the tree's
+   delegate, which can see the column index. */
 QTreeWidget::item:selected {{
     background: {selection};
     color: {selection_text};
@@ -184,8 +185,9 @@ QHeaderView::section:hover {{
     background: {surface_hi};
 }}
 
-/* Keyboard focus had no visible indicator anywhere except the two search
-   fields, so tabbing through the app was invisible. */
+/* Keyboard focus is one painted ring for the whole app
+   (``ui.widgets.focus_ring``, polish plan batch 3): no rule recolours a control
+   on :focus, and the native focus rectangle stays off. */
 QPushButton:focus,
 QToolButton:focus,
 QCheckBox:focus,
@@ -195,13 +197,7 @@ QGraphicsView:focus,
 QTreeWidget:focus,
 QTableView:focus,
 QPlainTextEdit:focus {{
-    border: 1px solid {accent};
     outline: 0;
-}}
-
-QTabBar::tab:focus {{
-    background: {accent_soft};
-    color: {text_strong};
 }}
 
 QScrollArea {{
@@ -271,14 +267,29 @@ QLabel#viewerStatus {{
     font-size: {type_caption}pt;
 }}
 
-/* The frame readout beside the scrubber. */
+/* The frame readout in the band under the image, on canvas chrome. */
 QLabel#frameLabel {{
-    color: {text};
+    color: {canvas_text};
     background: transparent;
     border: 0;
-    padding: 0 4px;
+    padding: 0;
     font-family: {mono_font};
-    font-size: {type_caption}pt;
+    font-size: {type_body}pt;
+}}
+
+/* Under the readout: the band's line of exceptions. */
+QWidget#viewerFrameBand QLabel#viewerStatus {{
+    padding: 0;
+}}
+
+/* The frame that a click on the ruler selects. */
+QLabel#frameTip {{
+    background: {canvas_surface};
+    border: 1px solid {canvas_border_strong};
+    border-radius: {radius_control}px;
+    color: {canvas_text_strong};
+    font-family: {mono_font};
+    font-size: {type_body}pt;
 }}
 
 """

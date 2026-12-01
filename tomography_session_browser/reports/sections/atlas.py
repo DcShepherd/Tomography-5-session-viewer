@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image as PILImage
 from reportlab.lib.utils import ImageReader
 from reportlab.platypus import Paragraph, Spacer
-from tomography_session_browser.domain.markers import ImageMarker
+from tomography_session_browser.domain.markers import AtlasLodRole, ImageMarker
 from tomography_session_browser.domain.models import Atlas, BatchPosition, Overview, SearchMap, TiltSeries
 from tomography_session_browser.parsers.mrc_parser import read_mrc_display_region
 from tomography_session_browser.reports import graphics, styles
@@ -235,8 +235,8 @@ def atlas_status_markers(markers: Sequence[ImageMarker]) -> tuple[list[ImageMark
         marker for marker in markers
         if marker.visible and marker.x is not None and marker.y is not None
     ]
-    batch = [marker for marker in placed if marker.metadata.get("atlas_lod_role") == "batch_position"]
-    unattributed = [marker for marker in placed if marker.metadata.get("atlas_lod_role") == "unattributed"]
+    batch = [marker for marker in placed if marker.metadata.get("atlas_lod_role") == AtlasLodRole.BATCH_POSITION]
+    unattributed = [marker for marker in placed if marker.metadata.get("atlas_lod_role") == AtlasLodRole.UNATTRIBUTED]
     return batch, unattributed
 
 
@@ -291,7 +291,7 @@ def atlas_detail_regions(
             groups.append([marker])
 
     def separated(group: Sequence[ImageMarker], zoom: float) -> bool:
-        batch = [marker for marker in group if marker.metadata.get("atlas_lod_role") == "batch_position"]
+        batch = [marker for marker in group if marker.metadata.get("atlas_lod_role") == AtlasLodRole.BATCH_POSITION]
         view = atlas_batch_view(batch, screen_scale=whole_scale * zoom / graphics.PT_PER_DP, logical_zoom=zoom)
         return not view.clusters
 

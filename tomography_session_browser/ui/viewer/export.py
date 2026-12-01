@@ -5,6 +5,8 @@ from pathlib import Path
 from PySide6.QtCore import QPoint, QSize, QStandardPaths, Qt
 from PySide6.QtGui import QImage, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from tomography_session_browser.presentation.viewer_items import export_prefix_for_item
+from tomography_session_browser.parsers.mrc_parser import is_mrc_stack_path
 from tomography_session_browser.presentation.messages import ActionPrompt, ActionRole, MessageAction, MessageContent
 from tomography_session_browser.ui.widgets import message_sheet
 from tomography_session_browser.services.output_boundary import check_output_path
@@ -53,7 +55,7 @@ class ImageExportDialog(QDialog):
         )
         preview.setPixmap(QPixmap.fromImage(preview_image))
         preview.setToolTip(
-            "Preview of the exported image; the PNG is saved at full resolution."
+            "Preview of the exported image; the PNG is saved at full resolution"
         )
         layout.addWidget(preview, stretch=1)
 
@@ -70,7 +72,7 @@ class ImageExportDialog(QDialog):
         self.path_edit = QLineEdit(str(default_path), self)
         self.path_edit.setAccessibleName("Export destination")
         self.path_edit.setToolTip("Destination for the full-resolution PNG")
-        browse_button = QPushButton("Browse…", self)
+        browse_button = QPushButton("Browse", self)
         browse_button.clicked.connect(self._browse)
         destination_row.addWidget(destination_label)
         destination_row.addWidget(self.path_edit, stretch=1)
@@ -198,10 +200,12 @@ class ViewerExport:
         )
         if (
             self.loader.displayed_path is not None
-            and self.loader.displayed_path.suffix.lower() == ".mrc"
+            and is_mrc_stack_path(self.loader.displayed_path)
             and self.loader.displayed_slice_index is not None
         ):
             base_name += f"_frame_{self.loader.displayed_slice_index + 1:04d}"
+        if prefix := export_prefix_for_item(self.view.parts.tab_selection.current_value):
+            base_name = f"{prefix}_{base_name}"
         zoom_percent = max(1, round(self.view.viewer.zoom_scale() * 100))
         filename = f"{base_name}_view_{zoom_percent}pct.png"
         export_directory = QStandardPaths.writableLocation(

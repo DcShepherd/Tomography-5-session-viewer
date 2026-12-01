@@ -133,7 +133,7 @@ class CaptureHistory:
 
     def context(self, keys: frozenset[str] | None = None) -> HistoryContext:
         return HistoryContext(tuple(row for key, row in self.tab.review_list.rows.items() if keys is None or key in keys),
-                              self.tab.protected_roots())
+                              self.tab.protected_roots(), self.tab.review_state.launch_id)
 
     def extras(self):
         return tuple(entry.metadata() for entry in self.unrecorded.values())
